@@ -3578,9 +3578,32 @@ async function refreshUserRow(){
   if (isIOS()) setTimeout(function () { show(true); }, 1200);
 
   if ('serviceWorker' in navigator) {
+    // Jab naya service worker control leta hai, page ek baar reload hota hai.
+    // Warna naya SW to aa jaata hai par screen par purani hr.html hi rehti hai
+    // aur fix agli visit tak nahi dikhta. refreshing flag loop rokta hai.
+    var refreshing = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (refreshing) return;
+      refreshing = true;
+      location.reload();
+    });
     window.addEventListener('load', function () {
       navigator.serviceWorker.register('/sw-hr.js')
-        .then(function (r) { console.log('[HR] SW registered:', r.scope); })
+        .then(function (r) {
+          console.log('[HR] SW registered:', r.scope);
+          // Har baar check karo ki server par naya SW to nahi aaya
+          try { r.update(); } catch (e) {}
+          if (r.waiting) { try { r.waiting.postMessage('SKIP_WAITING'); } catch (e) {} }
+          r.addEventListener('updatefound', function () {
+            var nw = r.installing;
+            if (!nw) return;
+            nw.addEventListener('statechange', function () {
+              if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+                try { nw.postMessage('SKIP_WAITING'); } catch (e) {}
+              }
+            });
+          });
+        })
         .catch(function (e) { console.warn('[HR] SW register failed:', e); });
     });
   }
