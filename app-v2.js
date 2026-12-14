@@ -1994,15 +1994,41 @@ function openInAppCamera(key){
             }
             setupPinchToZoom(stream);
           };
-        }).catch(function(){
-          toast('Camera permission denied — falling back', 'error');
+        }).catch(function(err2){
+          toast(camErrorMessage(err2 || err), 'error');
           closeInAppCamera(); $('cam-input').click();
         });
     } else {
-      toast('Camera permission denied — falling back', 'error');
+      toast(camErrorMessage(err), 'error');
       closeInAppCamera(); $('cam-input').click();
     }
   });
+}
+
+// ══════════ CAMERA ERROR MESSAGE ══════════
+// Pehle har camera failure par ek hi line dikhti thi — "Camera permission
+// denied — falling back" — chahe permission ki dikkat ho ya na ho. Field team
+// settings mein permission dhoondhti rehti thi jabki asli wajah kuch aur hoti
+// thi (camera doosri app mein khula hai, ya page https par nahi hai).
+function camErrorMessage(err) {
+  var name = (err && err.name) || '';
+  var tail = ' — phone ka camera khul raha hai';
+  if (location && location.protocol !== 'https:' && location.hostname !== 'localhost') {
+    return 'Page https par nahi hai, isliye camera nahi khulta' + tail;
+  }
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+    return 'Camera ki permission nahi mili — Chrome › Settings › Site settings › Camera mein Allow karo';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'Camera kisi aur app mein khula hai — use band karke dobara try karo' + tail;
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'Is phone par camera nahi mila' + tail;
+  }
+  if (name === 'OverconstrainedError') {
+    return 'Camera is quality ko support nahi karta' + tail;
+  }
+  return 'Camera nahi khul paya' + (name ? ' (' + name + ')' : '') + tail;
 }
 
 function setupPinchToZoom(stream) {
