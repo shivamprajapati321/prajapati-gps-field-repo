@@ -11,7 +11,7 @@
 // hamesha nayi file, aur offline hone par cache wali.
 // ════════════════════════════════════════════════════════════════════
 
-const VERSION = 'hr-v2.0.1-20261214';
+const VERSION = 'hr-v2.1.0-20261214';
 const CACHE_NAME = VERSION;
 
 const HR_FILES = [
