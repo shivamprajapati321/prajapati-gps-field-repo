@@ -16,7 +16,7 @@
 // ki phone naya version chala raha hai ya purana.
 // DEPLOY KARTE WAQT: ye badlo, aur sw-hr.js mein VERSION bhi badlo.
 // Head mein hai kyunki main script boot hote hi ise padhta hai.
-var HR_VERSION = 'v2.0.0';
+var HR_VERSION = 'v2.0.1';
 
 // ══════════ BOOT ERROR PANEL ══════════
 // Purane phones par (jaise Vivo 1811) koi bhi script error poora page khaali
@@ -3619,9 +3619,15 @@ async function renderSetupGaps(root){
     const payDone = SETUP_EMPS.filter(e=>Number(e.salary_pay_day)>0).length;
 
     const liveAdv = (advs||[]).filter(a=>a.status==='paid'||a.status==='approved');
-    SETUP_ADV = liveAdv.filter(a=>!Number(a.monthly_deduction) && advBalance(a)>0);
+    SETUP_ADV = liveAdv.filter(a=>advBalance(a)>0);
     const advOut = liveAdv.reduce((s,a)=>s+advBalance(a),0);
-    const kistDone = liveAdv.length - SETUP_ADV.length;
+    const advNoKist = SETUP_ADV.filter(a=>!Number(a.monthly_deduction)).length;
+    const kistDone = SETUP_ADV.length - advNoKist;
+    // Ek aadmi ke kai advance ho sakte hain. Kist har advance par alag lagti
+    // hai, par salary se sabki jod kar katti hai — isliye jaanch aadmi ke
+    // hisaab se honi chahiye, advance ke hisaab se nahi.
+    SETUP_KIST = kistByPerson(SETUP_ADV, SETUP_EMPS);
+    const heavy = SETUP_KIST.filter(k=>k.over);
 
     let h = '<div class="sechead"><i class="ti ti-adjustments" style="color:var(--teal)"></i>Setup</div>';
     h += '<div style="font-size:13px;color:var(--sec);line-height:1.55;margin-bottom:12px">'+
@@ -3629,18 +3635,35 @@ async function renderSetupGaps(root){
 
     // ── 1. advance kist ──
     const roles = Array.from(new Set(SETUP_EMPS.map(e=>String(e.role||'').trim()).filter(Boolean))).sort();
-    h += gapCard('Advance ki kist', kistDone, liveAdv.length,
-      SETUP_ADV.length ? SETUP_ADV.length+' advance par kist 0 hai — '+hrShort(advOut)+' baaki hai aur salary se kuch nahi kat raha.'
-                       : 'Sab live advance par kist set hai.',
-      SETUP_ADV.length ? ('<div style="margin-top:12px;display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">'+
+    let kistWarn = '';
+    if (heavy.length) {
+      kistWarn = '<div class="c-red" style="border-radius:9px;padding:11px 13px;margin-top:11px;font-size:12.5px;line-height:1.55">'+
+        '<b>'+heavy.length+' logon ki kist bahut zyada hai</b><br>'+
+        'Inki saari kisten jod kar salary ke '+KIST_CAP_PCT+'% se upar ja rahi hain. Salary kaat ke bahut kam bachega.<div style="margin-top:7px">';
+      heavy.slice(0,5).forEach(function(k){
+        kistWarn += '<div style="display:flex;justify-content:space-between;gap:10px;padding:2px 0">'+
+          '<span>'+esc(k.name)+'</span><span style="font-weight:600">'+inr(k.kist)+
+          (k.salary ? ' / '+inr(k.salary)+' ('+Math.round(100*k.kist/k.salary)+'%)' : ' · salary set nahi')+'</span></div>';
+      });
+      if (heavy.length>5) kistWarn += '<div style="opacity:.75;margin-top:3px">aur '+(heavy.length-5)+' log</div>';
+      kistWarn += '</div></div>';
+    }
+
+    h += gapCard('Advance ki kist', kistDone, SETUP_ADV.length,
+      advNoKist ? advNoKist+' advance par kist 0 hai — '+hrShort(advOut)+' baaki hai aur salary se kuch nahi kat raha.'
+                : 'Sab live advance par kist set hai — kul '+hrShort(advOut)+' baaki.',
+      kistWarn + (SETUP_ADV.length ? ('<div style="margin-top:12px;display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">'+
         '<div style="flex:1;min-width:140px"><label style="font-size:12px;color:var(--muted)">Kitne mahine me wasool</label>'+
         '<select id="kistMonths" style="width:100%;height:40px;border:1px solid var(--bd);border-radius:8px;padding:0 8px">'+
         '<option value="3">3 mahine</option><option value="6" selected>6 mahine</option>'+
         '<option value="10">10 mahine</option><option value="12">12 mahine</option></select></div>'+
-        '<button class="btn-primary" style="height:40px;padding:0 16px;font-weight:600" onclick="applyAdvKist(this)">'+SETUP_ADV.length+' par lagao</button>'+
+        '<button class="btn-primary" style="height:40px;padding:0 16px;font-weight:600" onclick="applyAdvKist(this,\''+(advNoKist?'fill':'recalc')+'\')">'+
+        (advNoKist ? advNoKist+' par lagao' : 'Dobara calculate karo')+'</button>'+
         '</div>'+
+        (advNoKist && heavy.length ? '<button class="btn-sm" style="width:100%;height:38px;margin-top:8px" onclick="applyAdvKist(this,\'recalc\')">Sabki kist dobara calculate karo</button>' : '')+
         '<div style="font-size:11.5px;color:var(--muted);margin-top:8px;line-height:1.5">'+
-        'Har advance ki kist = baaki rakam ÷ mahine. Baad me kisi ek ki kist Advance screen se badal sakte ho.</div>') : '');
+        'Hisaab aadmi ke hisaab se hota hai: uske saare advance ka baaki ÷ mahine, aur salary ke '+KIST_CAP_PCT+'% se upar nahi jaata. '+
+        'Jiski salary set nahi, uspar cap nahi lag sakta — pehle salary bharo.</div>') : ''));
 
     // ── 2. salary ──
     const noSal = SETUP_EMPS.filter(e=>!Number(e.monthly_salary));
@@ -3702,6 +3725,7 @@ async function renderSetupGaps(root){
 
 let SETUP_EMPS = [];
 let SETUP_ADV = [];
+let SETUP_KIST = [];
 
 async function saveSalaryBulk(btn){
   const inputs = Array.from(document.querySelectorAll('[data-sal]'))
@@ -3757,19 +3781,71 @@ async function applyPayDay(btn){
   nav('setupgaps');
 }
 
-async function applyAdvKist(btn){
+// Kist ka hisaab AADMI ke hisaab se — advance ke hisaab se nahi.
+// Pehle har advance par alag kist lagti thi. Jiske 5-6 advance the, uski
+// saari kisten jud kar salary se upar nikal jaati thi (Md Sultan: kul
+// ₹27,640 kist, salary ₹26,000). Ab pehle aadmi ki kul kist tay hoti hai,
+// phir wo uske advances me baant di jaati hai.
+const KIST_CAP_PCT = 25;
+
+function kistByPerson(advList, emps){
+  const byId = {};
+  (emps||[]).forEach(function(e){ byId[String(e.id)] = e; });
+  const grp = {};
+  (advList||[]).forEach(function(a){
+    const k = String(a.member_id||'');
+    if (!grp[k]) grp[k] = {id:k, name:(byId[k]&&byId[k].name)||a.member_name||'—',
+                           salary:Number((byId[k]&&byId[k].monthly_salary)||0), bal:0, kist:0, rows:[]};
+    grp[k].bal  += advBalance(a);
+    grp[k].kist += Number(a.monthly_deduction||0);
+    grp[k].rows.push(a);
+  });
+  return Object.keys(grp).map(function(k){
+    const g = grp[k];
+    g.cap  = g.salary ? Math.floor(g.salary*KIST_CAP_PCT/100/100)*100 : 0;
+    g.over = g.salary ? (g.kist > g.salary*KIST_CAP_PCT/100) : (g.kist > 0 && !g.salary);
+    return g;
+  }).sort(function(a,b){ return b.kist-a.kist; });
+}
+
+async function applyAdvKist(btn, mode){
+  mode = mode || 'fill';
   const months = Math.max(1, Number(document.getElementById('kistMonths').value||6));
-  if (!SETUP_ADV.length) { toast('Koi advance baaki nahi'); return; }
+  const groups = kistByPerson(SETUP_ADV, SETUP_EMPS);
+  if (!groups.length) { toast('Koi advance baaki nahi'); return; }
   const start = nextMonthStr();
-  if (!confirm(SETUP_ADV.length+' advance par '+months+' mahine ki kist lagayein? Agle mahine ('+start+') se katna shuru hoga.')) return;
+
+  // Har aadmi ke liye: kul kist = baaki ÷ mahine, par salary ke cap se upar nahi.
+  const plan = [];
+  let capped = 0, noSal = 0;
+  groups.forEach(function(g){
+    const rows = (mode==='fill') ? g.rows.filter(r=>!Number(r.monthly_deduction)) : g.rows;
+    if (!rows.length) return;
+    const bal = rows.reduce(function(s,r){ return s+advBalance(r); }, 0);
+    if (bal <= 0) return;
+    let target = Math.ceil(bal/months/100)*100;
+    if (g.cap > 0 && target > g.cap) { target = g.cap; capped++; }
+    if (!g.salary) noSal++;
+    rows.forEach(function(r){
+      const share = advBalance(r)/bal;
+      let k = Math.round(target*share/100)*100;
+      if (k < 100) k = 100;
+      plan.push({id:r.id, kist:k});
+    });
+  });
+  if (!plan.length) { toast('Kuch badalne ko nahi mila'); return; }
+
+  let msg = plan.length+' advance par kist lagayein? Agle mahine ('+start+') se katna shuru hoga.';
+  if (capped) msg += '\n\n'+capped+' logon ki kist salary ke '+KIST_CAP_PCT+'% par roki gayi hai — unka advance thoda lamba chalega.';
+  if (noSal)  msg += '\n\n'+noSal+' logon ki salary set nahi hai, unpar cap nahi laga. Baad me salary bhar ke dobara calculate kar lena.';
+  if (!confirm(msg)) return;
+
   btn.disabled = true; btn.textContent = 'Lag raha hai…';
   let ok=0, fail=0;
-  for (const a of SETUP_ADV) {
-    const bal = advBalance(a);
-    const kist = Math.ceil(bal/months/100)*100;   // 100 ke round figure me
+  for (const row of plan) {
     try {
-      await api('/prajapati_advances?id=eq.'+a.id, {method:'PATCH', body:JSON.stringify({
-        monthly_deduction: kist, total_months: months, recovery_start_month: start,
+      await api('/prajapati_advances?id=eq.'+row.id, {method:'PATCH', body:JSON.stringify({
+        monthly_deduction: row.kist, total_months: months, recovery_start_month: start,
         recovery_status: 'pending'
       })});
       ok++;
