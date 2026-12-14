@@ -16,7 +16,7 @@
 // ki phone naya version chala raha hai ya purana.
 // DEPLOY KARTE WAQT: ye badlo, aur sw-hr.js mein VERSION bhi badlo.
 // Head mein hai kyunki main script boot hote hi ise padhta hai.
-var HR_VERSION = 'v1.3.0';
+var HR_VERSION = 'v2.0.0';
 
 // ══════════ BOOT ERROR PANEL ══════════
 // Purane phones par (jaise Vivo 1811) koi bhi script error poora page khaali
@@ -136,6 +136,26 @@ var HR_VERSION = 'v1.3.0';
   .btn-ghost{background:var(--s1);color:var(--sec)}
   .btn-ghost-red{background:var(--red-bg);color:#A32D2D}
   /* modal */
+  /* Home ki "Karna hai" list — ginti baayein, kaam daayein */
+  .ws-row{display:grid;grid-template-columns:72px 1fr;position:relative}
+  .ws-sep{border-top:1px solid var(--bd)}
+  .ws-row::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px}
+  .ws-row[data-sev="stop"]::before{background:var(--red)}
+  .ws-row[data-sev="soon"]::before{background:var(--amber)}
+  .ws-n{padding:14px 10px 14px 0;text-align:right;font-size:24px;font-weight:700;
+        font-variant-numeric:tabular-nums;letter-spacing:-.03em;line-height:1.15}
+  .ws-row[data-sev="stop"] .ws-n{color:var(--red)}
+  .ws-row[data-sev="soon"] .ws-n{color:var(--amber)}
+  .ws-n small{display:block;font-size:10.5px;font-weight:500;color:var(--muted);
+              letter-spacing:0;margin-top:1px}
+  /* Rupee wali ginti (jaise 3.38L) 24px par column se bahar nikal jaati thi */
+  .ws-n.money{font-size:16.5px;letter-spacing:-.02em;padding-top:17px}
+  .ws-b{padding:14px 14px 14px 0}
+  .ws-t{font-size:14.5px;font-weight:600;line-height:1.35}
+  .ws-d{font-size:12.5px;color:var(--sec);margin-top:3px;line-height:1.5}
+  .ws-go{margin-top:9px;background:var(--navy);color:#fff;border:0;border-radius:7px;
+         padding:8px 14px;font-size:13px;font-weight:500;cursor:pointer}
+  .ws-go.ghost{background:transparent;color:var(--navy);border:1px solid var(--bd2)}
   .modal-bg{position:fixed;inset:0;background:rgba(11,25,87,.45);z-index:300;display:flex;align-items:flex-end;justify-content:center;padding:0}
   .modal{background:var(--card);border-radius:18px 18px 0 0;padding:20px;width:100%;max-width:480px;box-shadow:0 -6px 30px rgba(0,0,0,.2);animation:slideUp .22s ease}
   @keyframes slideUp{from{transform:translateY(40px);opacity:.4}to{transform:translateY(0);opacity:1}}
@@ -432,6 +452,7 @@ function nav(view, silent){
   else if (view==='advance') renderAdvance(root);
   else if (view==='tracking') renderTracking(root);
   else if (view==='bulkfill') renderBulkFill(root);
+  else if (view==='setupgaps') renderSetupGaps(root);
 }
 function placeholder(title,icon,sub){
   return '<div class="card" style="text-align:center;padding:40px 20px">'+
@@ -446,74 +467,138 @@ async function renderDashboard(root){
     const t = today();
     // employee sees own summary; admin sees company overview
     if (isAdmin()) {
-      const [emps, att, leaves, reimb] = await Promise.all([
-        api('/trial_team_members?select=id,name,active&active=eq.true'),
-        api('/trial_hr_attendance?select=member_id,status,is_late&attendance_date=eq.'+t),
+      // ══════════ OWNER / HR HOME ══════════
+      // Pehle yahan 4 counter the: PRESENT / ON LEAVE / ABSENT / LATE.
+      // "ABSENT 85" galat tha — wo log absent nahi the, unhone app kabhi
+      // khola hi nahi. Us number se koi faisla nahi liya ja sakta tha.
+      // Ab screen ye batati hai ki aaj karna kya hai, bade se chhota.
+      const d30 = new Date(Date.now() - 30*864e5).toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+      const d7  = new Date(Date.now() -  7*864e5).toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+      const [emps, att30, leaves, reimb, advs] = await Promise.all([
+        api('/trial_team_members?select=id,name,active,monthly_salary,ot_rate_weekday,salary_pay_day&active=eq.true'),
+        api('/trial_hr_attendance?select=member_id,status,is_late,check_out_time,attendance_date&attendance_date=gte.'+d30),
         api('/trial_hr_leaves?select=id,status&status=eq.pending'),
-        api('/trial_hr_reimbursements?select=id,status,amount&status=eq.pending')
+        api('/trial_hr_reimbursements?select=id,status,amount&status=eq.pending'),
+        api('/prajapati_advances?select=id,amount,balance_amount,recovered_amount,monthly_deduction,status')
       ]);
-      const total = emps.length;
-      const present = att.filter(a=>a.status==='present'||a.status==='half_day').length;
-      const late = att.filter(a=>a.is_late).length;
-      const onLeave = att.filter(a=>a.status==='leave').length;
-      const absent = Math.max(0, total - present - onLeave);
+      const total   = emps.length;
+      const todayAt = att30.filter(a=>a.attendance_date===t);
+      const present = todayAt.filter(a=>a.status==='present'||a.status==='half_day').length;
+      const onLeave = todayAt.filter(a=>a.status==='leave').length;
+
+      // App par kaun hai: jisne 30 din me ek baar bhi punch kiya.
+      const appUsers = new Set(att30.map(a=>String(a.member_id))).size;
+      const notOnApp = Math.max(0, total - appUsers);
+      const appAbsent = Math.max(0, appUsers - present - onLeave);
+
+      const outToday = todayAt.filter(a=>!a.check_out_time).length;
+      const outWeek  = att30.filter(a=>a.attendance_date>=d7 && a.attendance_date<t && !a.check_out_time).length;
+      const outAll   = outToday + outWeek;
+
+      const noSal = emps.filter(e=>!Number(e.monthly_salary)).length;
+      const noOt  = emps.filter(e=>!Number(e.ot_rate_weekday)).length;
+
+      // Rejected advance baaki nahi hota — pehle wo bhi gina ja raha tha.
+      const liveAdv = (advs||[]).filter(a=>a.status==='paid'||a.status==='approved');
+      const advOut  = liveAdv.reduce((s,a)=>s+advBalance(a),0);
+      const advNoKist = liveAdv.filter(a=>!Number(a.monthly_deduction)).length;
+      const pendCount = leaves.length + reimb.length;
       const pendReimb = reimb.reduce((s,r)=>s+Number(r.amount||0),0);
 
-      let h = '<div style="margin-bottom:14px"><div style="font-size:17px;font-weight:600">Namaste, '+esc(USER.name.split(' ')[0])+' 👋</div>'+
-        '<div style="font-size:12px;color:var(--muted)">'+new Date().toLocaleDateString('en-IN',{weekday:'long',day:'2-digit',month:'long',year:'numeric',timeZone:'Asia/Kolkata'})+' · '+total+' employees</div></div>';
+      let h = '<div style="margin-bottom:4px"><div style="font-size:17px;font-weight:600">Namaste, '+esc(USER.name.split(' ')[0])+' 👋</div>'+
+        '<div style="font-size:12px;color:var(--muted)">'+new Date().toLocaleDateString('en-IN',{weekday:'long',day:'2-digit',month:'long',year:'numeric',timeZone:'Asia/Kolkata'})+'</div></div>';
 
-      if (isSunday()) h += '<div class="c-amber" style="border-radius:12px;padding:12px 14px;margin-bottom:12px;font-size:13px"><i class="ti ti-briefcase" style="font-size:16px;vertical-align:-2px;margin-right:6px"></i><b>Sunday OT day</b> — team ko OT + food cash milega</div>';
+      if (isSunday()) h += '<div class="c-amber" style="border-radius:12px;padding:12px 14px;margin:12px 0;font-size:13px"><i class="ti ti-briefcase" style="font-size:16px;vertical-align:-2px;margin-right:6px"></i><b>Sunday OT day</b> — team ko OT + food cash milega</div>';
 
-      h += '<div class="stat-grid">'+
-        '<div class="stat"><div class="lbl">PRESENT</div><div class="val" style="color:var(--green)">'+present+'</div><div class="lbl">of '+total+'</div></div>'+
-        '<div class="stat"><div class="lbl">ON LEAVE</div><div class="val" style="color:var(--amber)">'+onLeave+'</div></div>'+
-        '<div class="stat"><div class="lbl">ABSENT</div><div class="val" style="color:var(--red)">'+absent+'</div></div>'+
-        '<div class="stat"><div class="lbl">LATE</div><div class="val">'+late+'</div></div>'+
-        '</div>';
+      // ── aaj ka sach, ek line me ──
+      h += '<div class="card" style="margin-top:12px"><div style="font-size:16px;line-height:1.62;color:var(--sec)">'+
+        total+' logon mein se aaj <b style="color:var(--ink);font-size:19px">'+present+'</b> ne haazri lagayi.'+
+        (appAbsent ? ' <b style="color:var(--ink);font-size:19px">'+appAbsent+'</b> app wale nahi aaye,' : '')+
+        (onLeave ? ' <b style="color:var(--ink);font-size:19px">'+onLeave+'</b> chhutti par hain,' : '')+
+        ' aur <b style="color:var(--red);font-size:19px">'+notOnApp+'</b> abhi app par hain hi nahi.'+
+        '</div><div style="font-size:12px;color:var(--muted);margin-top:9px;line-height:1.5">'+
+        'Ye '+notOnApp+' absent nahi hain — inhone app kabhi khola hi nahi. Inki haazri abhi bhi kaagaz par hai.'+
+        '</div></div>';
 
-      // pending approvals
-      h += '<div class="card"><div class="sechead"><i class="ti ti-bell" style="color:var(--amber)"></i>Pending approval'+
-        '<span class="c-amber pill" style="margin-left:auto">'+(leaves.length+reimb.length)+' items</span></div>';
-      if (leaves.length+reimb.length===0) {
-        h += '<div style="text-align:center;color:var(--muted);font-size:13px;padding:14px">Sab clear 👍 koi pending nahi</div>';
+      // ── karna hai ──
+      const jobs = [];
+      if (advOut > 0 && advNoKist > 0) jobs.push({sev:'stop', money:1, big:hrShort(advOut), sub:'baaki',
+        t:'Advance wapas nahi aa raha',
+        d:advNoKist+' advance par monthly kist set hi nahi hai. Jab tak kist nahi, salary se kuch nahi katega.',
+        b:'Kist set karo', go:'advance'});
+      if (noSal) jobs.push({sev:'stop', big:noSal, sub:'log', t:'Salary nahi bhari',
+        d:'Inki salary 0 hai, to inka payroll ban hi nahi sakta.', b:'Bharna shuru karo', go:'setupgaps'});
+      if (noOt) jobs.push({sev:'stop', big:noOt, sub:'log', t:'OT rate 0 hai',
+        d:'Ghante chahe jitne lagein, OT ka paisa 0 hee banega.', b:'Rate set karo', go:'setupgaps'});
+      if (outAll) jobs.push({sev:'soon', big:outAll, sub:'punch', t:'Punch-out missing',
+        d:'Aaj ke '+outToday+' aur pichhle hafte ke '+outWeek+'. Bina out ke us din ke ghante 0 rehte hain.',
+        b:'Dekho', go:'attendance'});
+      if (pendCount) jobs.push({sev:'soon', big:pendCount, sub:'request', t:'Approval baaki',
+        d:leaves.length+' chhutti, '+reimb.length+' kharcha'+(pendReimb?' · '+inr(pendReimb):'')+'.',
+        b:'Kholo', go:'approvals'});
+      if (notOnApp) jobs.push({sev:'soon', big:notOnApp, sub:'log', t:'App par hain hi nahi',
+        d:'Zyadatar field team. Inki haazri abhi bhi kaagaz par chal rahi hai.',
+        b:'Team dekho', go:'employees'});
+
+      h += '<div class="sechead" style="margin-top:16px"><i class="ti ti-list-check" style="color:var(--teal)"></i>Karna hai'+
+           '<span class="pill" style="margin-left:auto;background:var(--s1);color:var(--sec)">'+jobs.length+'</span></div>';
+      if (!jobs.length) {
+        h += '<div class="card" style="text-align:center;color:var(--muted);font-size:13px;padding:18px">Sab clear 👍 abhi kuch pending nahi</div>';
       } else {
-        h += '<div class="row-item"><div class="ava"><i class="ti ti-calendar-off"></i></div><div style="flex:1"><div style="font-size:13px;font-weight:500">'+leaves.length+' leave requests</div><div style="font-size:11px;color:var(--muted)">approval ka intezaar</div></div><button class="btn-sm" onclick="nav(\'approvals\')">View</button></div>';
-        h += '<div class="row-item"><div class="ava"><i class="ti ti-cash"></i></div><div style="flex:1"><div style="font-size:13px;font-weight:500">'+reimb.length+' expense/OT · '+inr(pendReimb)+'</div><div style="font-size:11px;color:var(--muted)">cash payment pending</div></div><button class="btn-sm" onclick="nav(\'approvals\')">View</button></div>';
+        h += '<div class="card" style="padding:0;overflow:hidden">';
+        jobs.forEach(function(j,i){
+          h += '<div class="ws-row'+(i?' ws-sep':'')+'" data-sev="'+j.sev+'">'+
+            '<div class="ws-n'+(j.money?' money':'')+'">'+j.big+'<small>'+j.sub+'</small></div>'+
+            '<div class="ws-b"><div class="ws-t">'+esc(j.t)+'</div>'+
+            '<div class="ws-d">'+esc(j.d)+'</div>'+
+            '<button class="ws-go'+(j.sev==='stop'?'':' ghost')+'" onclick="nav(\''+j.go+'\')">'+esc(j.b)+'</button>'+
+            '</div></div>';
+        });
+        h += '</div>';
+      }
+
+      // ── roz ka kaam ──
+      h += '<div class="card" style="margin-top:12px"><div class="sechead"><i class="ti ti-briefcase" style="color:var(--teal)"></i>Roz ka kaam</div>'+
+        '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px">'+
+          quickTile('calendar-stats','Haazri','attendance')+
+          quickTile('cash-banknote','Advance','advance')+
+          quickTile('users','Team','employees')+
+          quickTile('map-pin','Live aaj','tracking')+
+          quickTile('receipt','Kharcha','expenses')+
+          quickTile('adjustments','Setup','setupgaps')+
+        '</div></div>';
+
+      // ── jo khaali hain unhe chhupa do ──
+      const [hol, docs, tasks, notes] = await Promise.all([
+        api('/trial_hr_holidays?select=id&limit=1'),
+        api('/trial_hr_documents?select=id&limit=1'),
+        api('/trial_hr_tasks?select=id&limit=1'),
+        api('/trial_hr_announcements?select=id&limit=1')
+      ]).catch(function(){ return [[],[],[],[]]; });
+      const more = [
+        {n:(hol||[]).length,  i:'calendar-event', l:'Holidays',  v:'holidays'},
+        {n:(docs||[]).length, i:'file-text',      l:'Documents', v:'documents'},
+        {n:(tasks||[]).length,i:'checklist',      l:'Tasks',     v:'tasks'},
+        {n:(notes||[]).length,i:'speakerphone',   l:'Notices',   v:'announcements'},
+        {n:1, i:'gas-station', l:'Petrol', v:'petrol'},
+        {n:1, i:'settings',    l:'Settings', v:'settings'}
+      ];
+      const live = more.filter(function(m){return m.n});
+      const dead = more.filter(function(m){return !m.n});
+      h += '<div class="card" style="margin-top:10px"><div class="sechead"><i class="ti ti-dots" style="color:var(--muted)"></i>Aur</div>'+
+        '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px">';
+      live.forEach(function(m){ h += quickTile(m.i,m.l,m.v); });
+      h += '</div>';
+      if (dead.length) {
+        h += '<div style="font-size:11.5px;color:var(--muted);margin-top:11px;line-height:1.5">Inmein abhi ek bhi entry nahi hai:</div><div style="margin-top:7px">';
+        dead.forEach(function(m){
+          h += '<span onclick="nav(\''+m.v+'\')" style="display:inline-block;border:1px dashed var(--bd2);border-radius:8px;padding:7px 11px;font-size:12.5px;color:var(--muted);margin:0 6px 6px 0;cursor:pointer">'+m.l+' · 0</span>';
+        });
+        h += '</div>';
       }
       h += '</div>';
 
-      // ── Tracking (admin only) ──
-      // All three tiles pointed at 'tracking', so the Advance tile never
-      // opened advance management. Point each one where its label says.
-      h += '<div class="card" style="margin-top:10px"><div class="sechead"><i class="ti ti-radar" style="color:var(--teal)"></i>Tracking</div>'+
-        '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px">'+
-          quickTile('map-pin','Live aaj','tracking')+
-          quickTile('calendar-stats','Attendance','attendance')+
-          quickTile('users','Team','employees')+
-        '</div>'+
-        '<div style="font-size:11px;color:var(--muted);margin-top:8px;text-align:center">Kaun kahan hai · 30-din report · team list</div>'+
-      '</div>';
-
-      // ── HR tools ──
-      // These views are all built and all render, but nothing on any screen
-      // linked to them — so from the app they did not exist. The bottom nav
-      // only carries five, and the rest had no entry point at all.
-      h += '<div class="card" style="margin-top:10px"><div class="sechead"><i class="ti ti-briefcase" style="color:var(--teal)"></i>HR tools</div>'+
-        '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px">'+
-          quickTile('cash-banknote','Advance','advance')+
-          quickTile('calendar-event','Holidays','holidays')+
-          quickTile('file-text','Documents','documents')+
-          quickTile('gas-station','Petrol','petrol')+
-          quickTile('speakerphone','Notices','announcements')+
-          quickTile('checklist','Tasks','tasks')+
-        '</div>'+
-        '<div style="display:grid;grid-template-columns:1fr;gap:9px;margin-top:9px">'+
-          quickTile('settings','Settings','settings')+
-        '</div>'+
-        '<div style="font-size:11px;color:var(--muted);margin-top:8px;text-align:center">Payroll kisi bhi employee ke andar — Team &rarr; naam &rarr; Payroll tab</div>'+
-      '</div>';
-
-      h += '<button onclick="logout()" style="width:100%;height:40px;background:var(--s1);color:var(--sec);margin-top:6px">Logout</button>';
+      h += '<button onclick="logout()" style="width:100%;height:40px;background:var(--s1);color:var(--sec);margin-top:10px">Logout</button>';
       root.innerHTML = h;
     } else {
       // EMPLOYEE self-view
@@ -3481,6 +3566,217 @@ async function refreshUserRow(){
       enterApp();
     }
   } catch(e){ console.warn('[refreshUserRow]', e); }
+}
+
+// ══════════ SETUP GAPS ══════════
+// Jo cheezein bhare bina payroll ban hi nahi sakta, sab ek jagah —
+// aur yahin se ek saath bhari ja sakti hain.
+
+function advBalance(a){
+  var b = (a.balance_amount===null || a.balance_amount===undefined || a.balance_amount==='')
+    ? Number(a.amount||0) - Number(a.recovered_amount||0)
+    : Number(a.balance_amount);
+  return Math.max(0, Number(b)||0);
+}
+function hrShort(n){
+  n = Number(n||0);
+  if (n >= 10000000) return '₹'+(n/10000000).toFixed(2).replace(/\.00$/,'')+'Cr';
+  if (n >= 100000)   return '₹'+(n/100000).toFixed(2).replace(/\.00$/,'')+'L';
+  if (n >= 1000)     return '₹'+Math.round(n/1000)+'k';
+  return inr(n);
+}
+function nextMonthStr(){
+  var d = new Date(); d.setMonth(d.getMonth()+1);
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+}
+function gapCard(title, done, total, sub, body){
+  var pct = total ? Math.round(100*done/total) : 0;
+  var col = pct>=90 ? 'var(--green)' : (pct>=40 ? 'var(--amber)' : 'var(--red)');
+  return '<div class="card" style="margin-bottom:10px">'+
+    '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">'+
+      '<div style="font-size:14.5px;font-weight:600">'+esc(title)+'</div>'+
+      '<div style="font-size:20px;font-weight:700;color:'+col+'">'+done+
+      '<span style="font-size:13px;color:var(--muted);font-weight:500">/'+total+'</span></div>'+
+    '</div>'+
+    '<div style="font-size:12.5px;color:var(--sec);margin-top:5px;line-height:1.5">'+esc(sub)+'</div>'+
+    '<div style="height:5px;background:var(--s1);border-radius:3px;margin-top:10px;overflow:hidden">'+
+      '<div style="height:100%;width:'+Math.max(pct,2)+'%;background:'+col+';border-radius:3px"></div></div>'+
+    body+'</div>';
+}
+
+async function renderSetupGaps(root){
+  try {
+    if (!isAdmin()) { root.innerHTML = placeholder('Sirf HR ke liye','lock','Ye screen HR aur owner ko dikhti hai'); return; }
+
+    const [emps, advs] = await Promise.all([
+      api('/trial_team_members?select=id,name,role,monthly_salary,ot_rate_weekday,salary_pay_day&active=eq.true&order=name.asc'),
+      api('/prajapati_advances?select=id,member_id,member_name,amount,balance_amount,recovered_amount,monthly_deduction,status')
+    ]);
+    SETUP_EMPS = emps || [];
+    const total = SETUP_EMPS.length;
+    const salDone = SETUP_EMPS.filter(e=>Number(e.monthly_salary)>0).length;
+    const otDone  = SETUP_EMPS.filter(e=>Number(e.ot_rate_weekday)>0).length;
+    const payDone = SETUP_EMPS.filter(e=>Number(e.salary_pay_day)>0).length;
+
+    const liveAdv = (advs||[]).filter(a=>a.status==='paid'||a.status==='approved');
+    SETUP_ADV = liveAdv.filter(a=>!Number(a.monthly_deduction) && advBalance(a)>0);
+    const advOut = liveAdv.reduce((s,a)=>s+advBalance(a),0);
+    const kistDone = liveAdv.length - SETUP_ADV.length;
+
+    let h = '<div class="sechead"><i class="ti ti-adjustments" style="color:var(--teal)"></i>Setup</div>';
+    h += '<div style="font-size:13px;color:var(--sec);line-height:1.55;margin-bottom:12px">'+
+         'Jab tak ye nahi bharte, payroll apne aap nahi ban sakta.</div>';
+
+    // ── 1. advance kist ──
+    const roles = Array.from(new Set(SETUP_EMPS.map(e=>String(e.role||'').trim()).filter(Boolean))).sort();
+    h += gapCard('Advance ki kist', kistDone, liveAdv.length,
+      SETUP_ADV.length ? SETUP_ADV.length+' advance par kist 0 hai — '+hrShort(advOut)+' baaki hai aur salary se kuch nahi kat raha.'
+                       : 'Sab live advance par kist set hai.',
+      SETUP_ADV.length ? ('<div style="margin-top:12px;display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">'+
+        '<div style="flex:1;min-width:140px"><label style="font-size:12px;color:var(--muted)">Kitne mahine me wasool</label>'+
+        '<select id="kistMonths" style="width:100%;height:40px;border:1px solid var(--bd);border-radius:8px;padding:0 8px">'+
+        '<option value="3">3 mahine</option><option value="6" selected>6 mahine</option>'+
+        '<option value="10">10 mahine</option><option value="12">12 mahine</option></select></div>'+
+        '<button class="btn-primary" style="height:40px;padding:0 16px;font-weight:600" onclick="applyAdvKist(this)">'+SETUP_ADV.length+' par lagao</button>'+
+        '</div>'+
+        '<div style="font-size:11.5px;color:var(--muted);margin-top:8px;line-height:1.5">'+
+        'Har advance ki kist = baaki rakam ÷ mahine. Baad me kisi ek ki kist Advance screen se badal sakte ho.</div>') : '');
+
+    // ── 2. salary ──
+    const noSal = SETUP_EMPS.filter(e=>!Number(e.monthly_salary));
+    let salBody = '';
+    if (noSal.length) {
+      salBody = '<div style="margin-top:12px"><div style="font-size:12px;color:var(--muted);margin-bottom:7px">'+
+        noSal.length+' logon ki salary khaali hai. Yahin bhar ke ek saath save kar do.</div>'+
+        '<div style="max-height:320px;overflow-y:auto;border:1px solid var(--bd);border-radius:8px">';
+      noSal.forEach(function(e){
+        salBody += '<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-bottom:1px solid var(--s1)">'+
+          '<div style="flex:1;min-width:0"><div style="font-size:13.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(e.name)+'</div>'+
+          '<div style="font-size:11px;color:var(--muted)">'+esc(e.role||'')+'</div></div>'+
+          '<input type="number" inputmode="numeric" placeholder="0" data-sal="'+e.id+'" '+
+          'style="width:104px;height:36px;border:1px solid var(--bd);border-radius:7px;padding:0 9px;text-align:right">'+
+          '</div>';
+      });
+      salBody += '</div><button class="btn-primary" style="width:100%;height:42px;font-weight:600;margin-top:10px" onclick="saveSalaryBulk(this)">Jo bhare hain wo save karo</button></div>';
+    }
+    h += gapCard('Monthly salary', salDone, total,
+      noSal.length ? noSal.length+' logon ki salary 0 hai, inka payroll nikalega hi nahi.' : 'Sabki salary bhari hui hai.',
+      salBody);
+
+    // ── 3. OT rate ──
+    let otBody = '';
+    if (otDone < total) {
+      otBody = '<div style="margin-top:12px"><div style="font-size:12px;color:var(--muted);margin-bottom:7px">Role ke hisaab se ek saath set karo.</div>'+
+        '<div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">'+
+        '<div style="flex:1;min-width:120px"><label style="font-size:12px;color:var(--muted)">Role</label>'+
+        '<select id="otRole" style="width:100%;height:40px;border:1px solid var(--bd);border-radius:8px;padding:0 8px">'+
+        '<option value="__all">Sab (' + total + ')</option>';
+      roles.forEach(function(r){
+        var n = SETUP_EMPS.filter(e=>String(e.role||'').trim()===r).length;
+        otBody += '<option value="'+esc(r)+'">'+esc(r)+' ('+n+')</option>';
+      });
+      otBody += '</select></div>'+
+        '<div style="width:110px"><label style="font-size:12px;color:var(--muted)">₹ per ghanta</label>'+
+        '<input id="otRate" type="number" inputmode="numeric" placeholder="0" style="width:100%;height:40px;border:1px solid var(--bd);border-radius:8px;padding:0 9px;text-align:right"></div>'+
+        '<button class="btn-primary" style="height:40px;padding:0 16px;font-weight:600" onclick="applyOtByRole(this)">Lagao</button></div>'+
+        '<div style="font-size:11.5px;color:var(--muted);margin-top:8px;line-height:1.5">'+
+        'Weekday OT ispar 1.5x lagta hai. Jinka rate pehle se set hai, unka nahi badlega.</div></div>';
+    }
+    h += gapCard('OT rate', otDone, total,
+      otDone ? (total-otDone)+' logon ka rate abhi 0 hai.' : 'Kisi ka rate set nahi. OT ke ghante bante hain, paisa 0.',
+      otBody);
+
+    // ── 4. salary ka din ──
+    h += gapCard('Salary ka din', payDone, total,
+      payDone ? (total-payDone)+' logon ka pay day set nahi.' : 'Kis taarikh ko salary jaati hai, kahin likha nahi.',
+      '<div style="margin-top:12px;display:flex;gap:8px;align-items:flex-end">'+
+      '<div style="width:120px"><label style="font-size:12px;color:var(--muted)">Mahine ki taarikh</label>'+
+      '<input id="payDay" type="number" inputmode="numeric" min="1" max="28" placeholder="7" style="width:100%;height:40px;border:1px solid var(--bd);border-radius:8px;padding:0 9px;text-align:right"></div>'+
+      '<button class="btn-primary" style="height:40px;padding:0 16px;font-weight:600" onclick="applyPayDay(this)">Sabke liye set karo</button></div>');
+
+    root.innerHTML = h;
+  } catch(e){
+    root.innerHTML = '<div class="card" style="color:var(--red);font-size:13px">Setup load nahi hua: '+esc(e.message||e)+'</div>';
+  }
+}
+
+let SETUP_EMPS = [];
+let SETUP_ADV = [];
+
+async function saveSalaryBulk(btn){
+  const inputs = Array.from(document.querySelectorAll('[data-sal]'))
+    .filter(i=>Number(i.value)>0)
+    .map(i=>({id:i.getAttribute('data-sal'), v:Math.round(Number(i.value))}));
+  if (!inputs.length) { toast('Pehle kisi ki salary bharo'); return; }
+  if (!confirm(inputs.length+' logon ki salary save karein?')) return;
+  btn.disabled = true; btn.textContent = 'Save ho raha hai…';
+  let ok = 0, fail = 0;
+  for (const row of inputs) {
+    try {
+      await api('/trial_team_members?id=eq.'+row.id, {method:'PATCH', body:JSON.stringify({monthly_salary:row.v})});
+      ok++;
+    } catch(e){ fail++; }
+  }
+  toast(ok+' save hui'+(fail?', '+fail+' fail':''));
+  nav('setupgaps');
+}
+
+async function applyOtByRole(btn){
+  const role = document.getElementById('otRole').value;
+  const rate = Math.round(Number(document.getElementById('otRate').value||0));
+  if (!(rate>0)) { toast('Rate bharo'); return; }
+  const list = SETUP_EMPS.filter(function(e){
+    if (Number(e.ot_rate_weekday)>0) return false;           // pehle se set hai to chhodo
+    return role==='__all' ? true : String(e.role||'').trim()===role;
+  });
+  if (!list.length) { toast('Is role me sabka rate pehle se set hai'); return; }
+  if (!confirm(list.length+' logon ka OT rate ₹'+rate+'/ghanta set karein?')) return;
+  btn.disabled = true; btn.textContent = 'Lag raha hai…';
+  let ok=0, fail=0;
+  for (const e of list) {
+    try { await api('/trial_team_members?id=eq.'+e.id, {method:'PATCH', body:JSON.stringify({ot_rate_weekday:rate})}); ok++; }
+    catch(err){ fail++; }
+  }
+  toast(ok+' ka rate set hua'+(fail?', '+fail+' fail':''));
+  nav('setupgaps');
+}
+
+async function applyPayDay(btn){
+  const d = Math.round(Number(document.getElementById('payDay').value||0));
+  if (!(d>=1 && d<=28)) { toast('1 se 28 ke beech taarikh do'); return; }
+  const list = SETUP_EMPS.filter(e=>Number(e.salary_pay_day)!==d);
+  if (!list.length) { toast('Sabka pehle se yahi din hai'); return; }
+  if (!confirm(list.length+' logon ka salary day '+d+' set karein?')) return;
+  btn.disabled = true; btn.textContent = 'Lag raha hai…';
+  let ok=0, fail=0;
+  for (const e of list) {
+    try { await api('/trial_team_members?id=eq.'+e.id, {method:'PATCH', body:JSON.stringify({salary_pay_day:d})}); ok++; }
+    catch(err){ fail++; }
+  }
+  toast(ok+' ka din set hua'+(fail?', '+fail+' fail':''));
+  nav('setupgaps');
+}
+
+async function applyAdvKist(btn){
+  const months = Math.max(1, Number(document.getElementById('kistMonths').value||6));
+  if (!SETUP_ADV.length) { toast('Koi advance baaki nahi'); return; }
+  const start = nextMonthStr();
+  if (!confirm(SETUP_ADV.length+' advance par '+months+' mahine ki kist lagayein? Agle mahine ('+start+') se katna shuru hoga.')) return;
+  btn.disabled = true; btn.textContent = 'Lag raha hai…';
+  let ok=0, fail=0;
+  for (const a of SETUP_ADV) {
+    const bal = advBalance(a);
+    const kist = Math.ceil(bal/months/100)*100;   // 100 ke round figure me
+    try {
+      await api('/prajapati_advances?id=eq.'+a.id, {method:'PATCH', body:JSON.stringify({
+        monthly_deduction: kist, total_months: months, recovery_start_month: start,
+        recovery_status: 'pending'
+      })});
+      ok++;
+    } catch(e){ fail++; }
+  }
+  toast(ok+' advance par kist lagi'+(fail?', '+fail+' fail':''));
+  nav('setupgaps');
 }
 
 // ══════════ BOOT ══════════
