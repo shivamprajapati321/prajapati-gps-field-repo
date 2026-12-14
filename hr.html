@@ -11,6 +11,13 @@
 <meta name="apple-mobile-web-app-title" content="PA HR">
 <title>Prajapati HR</title>
 <script>
+// ══════════ APP VERSION ══════════
+// Screen par dikhta hai (login footer + topbar) taki ek nazar mein pata chale
+// ki phone naya version chala raha hai ya purana.
+// DEPLOY KARTE WAQT: ye badlo, aur sw-hr.js mein VERSION bhi badlo.
+// Head mein hai kyunki main script boot hote hi ise padhta hai.
+var HR_VERSION = 'v1.2.0';
+
 // ══════════ BOOT ERROR PANEL ══════════
 // Purane phones par (jaise Vivo 1811) koi bhi script error poora page khaali
 // chhod deta tha — user ko sirf safed screen dikhti thi aur kuch pata nahi
@@ -170,7 +177,7 @@
       <div id="otpErr" style="color:var(--red);font-size:12px;text-align:center;margin-top:10px"></div>
     </div>
 
-    <div style="text-align:center;margin-top:18px;font-size:11px;color:var(--muted)">Prajapati Advertising · internal use</div>
+    <div style="text-align:center;margin-top:18px;font-size:11px;color:var(--muted)">Prajapati Advertising · internal use · <span id="loginVer"></span></div>
   </div>
 </div>
 
@@ -391,7 +398,7 @@ function enterApp(){
   document.getElementById('app').classList.remove('hidden');
   document.getElementById('tbAva').textContent = initials(USER.name);
   document.getElementById('tbName').textContent = USER.name;
-  document.getElementById('tbDate').textContent = new Date().toLocaleDateString('en-IN',{weekday:'short',day:'2-digit',month:'short',timeZone:'Asia/Kolkata'});
+  document.getElementById('tbDate').textContent = new Date().toLocaleDateString('en-IN',{weekday:'short',day:'2-digit',month:'short',timeZone:'Asia/Kolkata'}) + ' · ' + HR_VERSION;
   // hide admin-only nav for plain employees
   if (!isAdmin()) {
     document.querySelectorAll('.botnav button[data-view="approvals"],.botnav button[data-view="employees"]').forEach(b=>b.classList.add('hidden'));
@@ -3607,6 +3614,95 @@ async function refreshUserRow(){
         .catch(function (e) { console.warn('[HR] SW register failed:', e); });
     });
   }
+})();
+</script>
+<script>
+// ══════════ VERSION + AUTO UPDATE + AUTO REFRESH ══════════
+// Problem jo isne theek kiya: koi bhi fix deploy karne ke baad screen par
+// bilkul same dikhta tha, isliye pata hi nahi chalta tha ki naya version
+// pahuncha ya nahi. Ab version screen par likha aata hai, app khud naya
+// version check karta rehta hai, aur data apne aap taaza hota rehta hai.
+//
+// HR_VERSION <head> ke script mein declare hai — wahin badalna hai.
+
+// Kitni der baad check/refresh — seconds mein
+var HR_UPDATE_CHECK_SEC = 30;   // naya version aaya kya
+var HR_DATA_REFRESH_SEC = 30;   // screen ka data taaza karo
+
+(function(){
+  // login screen ka version
+  function stampLogin(){
+    var el = document.getElementById('loginVer');
+    if (el) el.textContent = HR_VERSION;
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', stampLogin);
+  } else { stampLogin(); }
+
+  // ── update milne par choti si patti ──
+  function updateBar(){
+    if (document.getElementById('hrUpdBar')) return;
+    var b = document.createElement('div');
+    b.id = 'hrUpdBar';
+    b.setAttribute('style','position:fixed;left:0;right:0;bottom:0;z-index:9000;background:#0E9F8E;'
+      + 'color:#fff;padding:12px 16px;display:flex;align-items:center;gap:12px;'
+      + 'font:13.5px/1.4 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;'
+      + 'box-shadow:0 -4px 18px rgba(0,0,0,.18)');
+    b.innerHTML = '<span style="flex:1">Naya version aaya hai</span>'
+      + '<button id="hrUpdBtn" style="background:#fff;color:#0B8375;border:none;border-radius:8px;'
+      + 'padding:9px 16px;font-size:13.5px;font-weight:600;cursor:pointer">Update karo</button>';
+    document.body.appendChild(b);
+    document.getElementById('hrUpdBtn').onclick = function(){ location.reload(); };
+  }
+
+  // Kya abhi reload karna theek hai? Form bhar rahe ho ya modal khula ho to nahi.
+  function safeToReload(){
+    var ae = document.activeElement;
+    if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return false;
+    if (document.querySelector('.modal-bg')) return false;
+    var pw = document.getElementById('pwaWrap');
+    if (pw && pw.classList.contains('show')) return false;
+    return true;
+  }
+
+  if ('serviceWorker' in navigator) {
+    var reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function(){
+      if (reloading) return;
+      reloading = true;
+      if (safeToReload()) location.reload(); else updateBar();
+    });
+
+    navigator.serviceWorker.ready.then(function(reg){
+      // har HR_UPDATE_CHECK_SEC par server se poochho — naya sw-hr.js hai kya
+      setInterval(function(){
+        if (document.hidden) return;
+        try { reg.update(); } catch(e){}
+      }, HR_UPDATE_CHECK_SEC * 1000);
+      // tab wapas kholte hi turant check
+      document.addEventListener('visibilitychange', function(){
+        if (!document.hidden) { try { reg.update(); } catch(e){} }
+      });
+    }).catch(function(){});
+  }
+
+  // ── data auto-refresh ──
+  // Sirf un screens par jahan sirf padha jaata hai. Jahan form bharte hain
+  // (expenses, settings, bulkfill) wahan refresh adhoora bhara form mita dega.
+  var REFRESHABLE = ['dashboard','attendance','approvals','tracking','advance','employees'];
+  setInterval(function(){
+    try {
+      if (document.hidden) return;
+      if (typeof USER === 'undefined' || !USER) return;        // login screen
+      if (typeof CURRENT === 'undefined') return;
+      if (REFRESHABLE.indexOf(CURRENT) === -1) return;
+      if (!safeToReload()) return;                              // form/modal khula hai
+      if (document.getElementById('hrUpdBar')) return;
+      var y = window.scrollY || 0;
+      nav(CURRENT);
+      setTimeout(function(){ window.scrollTo(0, y); }, 80);
+    } catch(e){}
+  }, HR_DATA_REFRESH_SEC * 1000);
 })();
 </script>
 <!-- ═══════════ PWA INSTALL SHEET ═══════════ -->
