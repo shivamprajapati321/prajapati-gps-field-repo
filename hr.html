@@ -16,7 +16,7 @@
 // ki phone naya version chala raha hai ya purana.
 // DEPLOY KARTE WAQT: ye badlo, aur sw-hr.js mein VERSION bhi badlo.
 // Head mein hai kyunki main script boot hote hi ise padhta hai.
-var HR_VERSION = 'v1.2.0';
+var HR_VERSION = 'v1.3.0';
 
 // ══════════ BOOT ERROR PANEL ══════════
 // Purane phones par (jaise Vivo 1811) koi bhi script error poora page khaali
@@ -409,11 +409,14 @@ function enterApp(){
 
 // ══════════ NAV ══════════
 let CURRENT = 'dashboard';
-function nav(view){
+function nav(view, silent){
   CURRENT = view;
   document.querySelectorAll('.botnav button').forEach(b=>b.classList.toggle('on', b.dataset.view===view));
   const root = document.getElementById('viewRoot');
-  root.innerHTML = '<div style="text-align:center;padding:40px;color:var(--muted)"><i class="ti ti-loader-2 spin" style="font-size:26px"></i></div>';
+  // silent = auto-refresh ne bulaya hai. Tab spinner mat dikhao, warna har
+  // baar screen jhapakti hai aur lagta hai app baar-baar refresh ho raha hai.
+  // Naya content taiyaar hone par chupchaap replace ho jayega.
+  if (!silent) root.innerHTML = '<div style="text-align:center;padding:40px;color:var(--muted)"><i class="ti ti-loader-2 spin" style="font-size:26px"></i></div>';
   if (view==='dashboard') renderDashboard(root);
   else if (view==='attendance') renderAttendance(root);
   else if (view==='expenses') renderExpenses(root);
@@ -3585,17 +3588,30 @@ async function refreshUserRow(){
   if (isIOS()) setTimeout(function () { show(true); }, 1200);
 
   if ('serviceWorker' in navigator) {
-    // Jab naya service worker control leta hai, page ek baar reload hota hai.
-    // Warna naya SW to aa jaata hai par screen par purani hr.html hi rehti hai
-    // aur fix agli visit tak nahi dikhta. refreshing flag loop rokta hai.
-    var refreshing = false;
-    navigator.serviceWorker.addEventListener('controllerchange', function () {
-      if (refreshing) return;
-      refreshing = true;
-      location.reload();
-    });
+    // controllerchange ka handler ab sirf EK jagah hai — niche wale
+    // "VERSION + AUTO UPDATE" block mein, guards ke saath. Pehle yahan bhi
+    // ek tha jo bina soche location.reload() kar deta tha, aur dono milkar
+    // page ko reload loop mein daal dete the.
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('/sw-hr.js')
+      // PURANI GALAT REGISTRATION HATAO.
+      // Pehle sw-hr.js bina scope ke register hota tha, matlab scope '/' —
+      // wahi scope jahan app.html aur admin-v2.html apna sw-admin.js
+      // register karte hain. Ek scope par ek hi SW reh sakta hai, to dono
+      // bari-bari ek dusre ko hata dete the, controllerchange baar-baar
+      // firta tha aur screen baar-baar refresh hoti thi.
+      navigator.serviceWorker.getRegistrations().then(function (regs) {
+        regs.forEach(function (reg) {
+          var sw = reg.active || reg.waiting || reg.installing;
+          if (!sw || sw.scriptURL.indexOf('sw-hr.js') === -1) return;
+          if (reg.scope === location.origin + '/') {
+            try { reg.unregister(); } catch (e) {}
+          }
+        });
+      }).catch(function () {});
+
+      // Ab apne scope par register karo — jaise field, hub aur expenses
+      // pages karte hain. Isse sw-admin.js se jhagda khatam.
+      navigator.serviceWorker.register('/sw-hr.js', { scope: '/hr.html' })
         .then(function (r) {
           console.log('[HR] SW registered:', r.scope);
           // Har baar check karo ki server par naya SW to nahi aaya
@@ -3669,6 +3685,20 @@ var HR_DATA_REFRESH_SEC = 30;   // screen ka data taaza karo
     var reloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', function(){
       if (reloading) return;
+
+      // Guard 1: sirf HR ke apne SW par reload karo. Agar kisi aur page ne
+      // scope cheen liya (sw-admin.js) to reload karne ka koi matlab nahi —
+      // aur wahi aage-peeche reload loop banata tha.
+      var c = navigator.serviceWorker.controller;
+      if (!c || c.scriptURL.indexOf('sw-hr.js') === -1) return;
+
+      // Guard 2: ek session mein ek hi auto-reload. Agar phir bhi kuch
+      // badalta rahe to page reload hone ke bajay patti dikha dega.
+      try {
+        if (sessionStorage.getItem('hr_sw_reloaded') === '1') { updateBar(); return; }
+        sessionStorage.setItem('hr_sw_reloaded', '1');
+      } catch(e){}
+
       reloading = true;
       if (safeToReload()) location.reload(); else updateBar();
     });
@@ -3699,7 +3729,7 @@ var HR_DATA_REFRESH_SEC = 30;   // screen ka data taaza karo
       if (!safeToReload()) return;                              // form/modal khula hai
       if (document.getElementById('hrUpdBar')) return;
       var y = window.scrollY || 0;
-      nav(CURRENT);
+      nav(CURRENT, true);
       setTimeout(function(){ window.scrollTo(0, y); }, 80);
     } catch(e){}
   }, HR_DATA_REFRESH_SEC * 1000);
