@@ -586,6 +586,17 @@ function detectMode(photo) {
   return 'hood';
 }
 
+// Verifier portal kaun khol sakta hai: ya to role verifier/admin/owner ho,
+// ya access-control se module_access.verifier diya gaya ho.
+function canVerify(u) {
+  if (!u) return false;
+  var role = String(u.role || '').toLowerCase();
+  if (role === 'verifier' || role === 'admin' || role === 'owner') return true;
+  var ma = u.module_access;
+  if (typeof ma === 'string') { try { ma = JSON.parse(ma); } catch(e){ ma = null; } }
+  return !!(ma && ma.verifier === true);
+}
+
 function doLogin() {
   var phone = $('loginPhone').value.trim().replace(/[^0-9]/g, '');
   if (phone.length < 10) return toast('Enter 10 digit phone', 'error');
@@ -594,7 +605,12 @@ function doLogin() {
     if (!members || !members.length) return toast('Number not registered', 'error');
     var found = members[0];
     var role = (found.role || '').toLowerCase();
-    if (role !== 'verifier' && role !== 'admin' && role !== 'owner') return toast('Only Verifiers/Admins', 'error');
+    // Access-control screen se jo verifier ka access milta hai wo
+    // module_access.verifier me jaata hai, role me nahi. Pehle yahan sirf
+    // role dekha jaata tha, isliye jisko access diya gaya ho uska bhi
+    // login reject ho jaata tha (Kajal Patil — role operations_manager,
+    // module_access.verifier true).
+    if (!canVerify(found)) return toast('Aapko verifier ka access nahi hai — admin se bolo', 'error');
     state.user = found;
     localStorage.setItem('verifier_user', JSON.stringify(found));
     $('loginScreen').style.display = 'none';
@@ -612,6 +628,9 @@ function checkSession() {
   if (!saved) return;
   try {
     var user = JSON.parse(saved);
+    // Jisko baad me access mila ya hataya gaya, uska purana saved session
+    // bhi usi niyam se jaancha jaye.
+    if (user && user.id && !canVerify(user)) { localStorage.removeItem('verifier_user'); return; }
     if (user && user.id && user.role) {
       state.user = user;
       $('loginScreen').style.display = 'none'; $('mainApp').style.display = 'block';
