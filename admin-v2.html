@@ -4878,15 +4878,23 @@ function bootFromSession() {
   // ── hr_role fallback: purane session mein hr_role field nahi hai ──
   // Agar session mein hr_role undefined hai to DB se fetch karke set karo,
   // taaki HR button dikhe bina re-login ke. (nav filter re-run hota hai.)
-  if (m.hr_role === undefined && m.id) {
+  // Session ek snapshot hai — login ke waqt ka. Access baad me diya ya hataya
+  // jaye to wo tab tak lagu nahi hota jab tak aadmi dobara login na kare.
+  // Isliye har boot par DB se taaza access utha kar nav dobara banate hain.
+  if (m.id) {
     try {
-      api('/rest/v1/trial_team_members?id=eq.' + encodeURIComponent(m.id) + '&select=hr_role')
+      api('/rest/v1/trial_team_members?id=eq.' + encodeURIComponent(m.id) +
+          '&select=role,module_access,hr_role,active')
         .then(function(rows){
-          if (rows && rows[0] && rows[0].hr_role === true) {
-            m.hr_role = true;
-            state.admin.hr_role = true;
-            if (typeof applyModuleFilter === 'function') applyModuleFilter();
-          }
+          var fresh = rows && rows[0];
+          if (!fresh) return;
+          if (fresh.active === false) { gotoLogin(); return; }
+          var ma = fresh.module_access;
+          if (ma && typeof ma === 'string') { try { ma = JSON.parse(ma); } catch(e){ ma = null; } }
+          if (ma) { m.module_access = ma; state.admin.module_access = ma; }
+          if (fresh.role) { m.role = fresh.role; state.admin.role = fresh.role; }
+          if (fresh.hr_role !== undefined) { m.hr_role = fresh.hr_role; state.admin.hr_role = fresh.hr_role; }
+          if (typeof applyModuleFilter === 'function') applyModuleFilter();
         }).catch(function(){});
     } catch(e){}
   }
@@ -4999,6 +5007,13 @@ var ROLE_MODULE_DEFAULTS = {
   'field_worker':['field']
 };
 
+// Kya is aadmi ka access alag se set kiya gaya hai? (ek bhi true ho to haan)
+function hasExplicitAccess(ma) {
+  if (!ma || typeof ma !== 'object') return false;
+  for (var k in ma) { if (ma[k] === true) return true; }
+  return false;
+}
+
 function userCanSeeModule(member, moduleId) {
   if (!member || !moduleId) return false;
   var role = String(member.role || '').toLowerCase();
@@ -5016,6 +5031,16 @@ function userCanSeeModule(member, moduleId) {
   // explicit grant/deny wins
   if (ma[moduleId] === true) return true;
   if (ma[moduleId] === false) return false;
+
+  // Jiska access access-control screen se set kiya gaya hai, uske liye wahi
+  // poora jawab hai — role default par mat jao.
+  //
+  // Pehle yahan role default par fallback hota tha. Session me module_access
+  // ka sirf adhoora hissa aata hai (bas jo true hain), isliye jo module list
+  // me hi nahi tha wo role default se khul jaata tha. Kajal Patil ko
+  // sirf verifier diya tha, par role operations_manager hone ki wajah se
+  // sidebar me 24 module dikh rahe the.
+  if (hasExplicitAccess(ma)) return false;
 
   // HR module: hr_role=true wale ko HR app dikhe (chahe koi bhi role ho)
   // Ye HR app ke isAdmin() logic se consistent hai.
