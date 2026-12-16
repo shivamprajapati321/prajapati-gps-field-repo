@@ -145,7 +145,18 @@ const SB_KEY = 'sb_publishable_JhObe56x_zETygpy6y8-DQ_qpQXIz_j';  // same publis
 // a routing API on every leg. Swap for a routing call later if disputes start.
 const ROAD_FACTOR = 1.3;
 
-let db, USER, STOPS = [], MEMBERS = [], pendingKind = null;
+// Petrol ka rate — sales trip ke liye ₹3.5 per km.
+// Har trip row me apna rate save hota hai, isliye purane trips ka hisaab
+// nahi badalta. Field execution ka petrol rate alag hai (member ke record
+// me), wo isse nahi badalta.
+const RATE_PER_KM = 3.5;
+
+// Din office se shuru hota hai aur office par hi khatam. Pehli leg ka
+// start point aadmi ka GPS nahi, OFFICE hota hai — warna office se pehle
+// stop tak ka km kabhi gina hi nahi jaata tha.
+let OFFICE = { lat: 18.4793, lng: 73.8019, name: 'Prajapati HQ - Warje Malwadi', radius: 300 };
+
+let db, USER, STOPS = [], MEMBERS = [], pendingKind = null, PUNCH = null;
 
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,
@@ -208,7 +219,33 @@ async function init(){
   }
   $('hFrom').value = istToday();
   $('hTo').value   = istToday();
+
+  // Office ka asli location DB se — badalna ho to Settings se badlo,
+  // yahan code me nahi.
+  try {
+    const { data: off } = await db.from('trial_hr_office_locations')
+      .select('name,latitude,longitude,geofence_radius_meters')
+      .eq('active', true).eq('is_primary', true).limit(1);
+    if (off && off[0] && off[0].latitude != null) {
+      OFFICE = { lat: Number(off[0].latitude), lng: Number(off[0].longitude),
+                 name: off[0].name || OFFICE.name,
+                 radius: Number(off[0].geofence_radius_meters || 300) };
+    }
+  } catch(e){}
+
+  await loadPunch();
   await loadToday();
+}
+
+// Aaj ka HR punch-in. Km ka hisaab isi se shuru hota hai — bina punch ke
+// koi trip nahi, taki bina haazri lagaye petrol claim na ho.
+async function loadPunch(){
+  try {
+    const { data } = await db.from('trial_hr_attendance')
+      .select('check_in_time,check_out_time,check_in_lat,check_in_lng')
+      .eq('member_id', USER.id).eq('attendance_date', istToday()).limit(1);
+    PUNCH = (data && data[0] && data[0].check_in_time) ? data[0] : null;
+  } catch(e){ PUNCH = null; }
 }
 
 async function loadToday(){
@@ -224,10 +261,20 @@ async function loadToday(){
 function renderLive(){
   const open = STOPS.find(s => !s.end_time);
   let h = '';
+  if (!PUNCH){
+    $('liveCard').innerHTML =
+        '<div class="now"><div class="lbl">PUNCH NAHI HUA</div>'
+      + '<div class="val">Pehle haazri lagao</div>'
+      + '<div class="sub">HR app par punch karte hi yahan km ka hisaab shuru ho jayega. '
+      + 'Bina punch ke trip record nahi hoti.</div></div>'
+      + '<button class="btn btn-go" onclick="location.href=\'/hr.html\'">HR app kholo</button>';
+    return;
+  }
   if (!STOPS.length){
-    h = '<div class="now"><div class="lbl">DIN SHURU NAHI HUA</div>'
-      + '<div class="sub">Office se nikalte waqt dabao</div></div>'
-      + '<button class="btn btn-go" onclick="startDay()">Din shuru karo</button>';
+    h = '<div class="now"><div class="lbl">OFFICE ME HAIN</div>'
+      + '<div class="val">Punch ' + hhmm(PUNCH.check_in_time) + '</div>'
+      + '<div class="sub">Nikalte waqt dabao — km ' + esc(OFFICE.name) + ' se gina jayega</div></div>'
+      + '<button class="btn btn-go" onclick="startDay()">Office se nikal raha hoon</button>';
   } else if (open){
     h = '<div class="now"><div class="lbl">CHAL RAHE HAIN</div>'
       + '<div class="val">' + esc(open.start_location_name || 'Raste me') + ' se</div>'
@@ -260,12 +307,15 @@ function renderLive(){
   $('liveCard').innerHTML = h;
 }
 
-async function startDay(){ await beginLeg('Office se nikla'); }
-async function startLeg(){ await beginLeg(null); }
+// Din ki pehli leg hamesha OFFICE se shuru hoti hai, aadmi ke GPS se nahi.
+// Isse office se pehle stop tak ka km bhi gina jaata hai.
+async function startDay(){ await beginLeg(OFFICE.name, OFFICE); }
+async function startLeg(){ await beginLeg(null, null); }
 
-async function beginLeg(label){
+async function beginLeg(label, from){
   try {
-    const p = await getPos();
+    // Office se nikalte waqt GPS ki zarurat nahi — start point office hai.
+    const p = from || await getPos();
     const prev = STOPS.filter(s => s.end_time).slice(-1)[0];
     const { error } = await db.from('trial_hr_trips').insert({
       member_id: USER.id,
@@ -273,7 +323,7 @@ async function beginLeg(label){
       start_time: new Date().toISOString(),
       start_lat: p.lat, start_lng: p.lng,
       start_location_name: label || (prev ? prev.end_location_name : null),
-      petrol_rate_per_km: Number(USER.petrol_rate_per_km || 0),
+      petrol_rate_per_km: RATE_PER_KM,
       status: 'running',
       approval_status: 'pending'
     });
@@ -310,7 +360,8 @@ async function saveStop(){
       notes: $('fNote').value.trim() || null,
       distance_km: Number(d.toFixed(2)),
       duration_minutes: m,
-      petrol_amount: Number((d * Number(USER.petrol_rate_per_km || 0)).toFixed(2)),
+      petrol_amount: Number((d * RATE_PER_KM).toFixed(2)),
+      petrol_rate_per_km: RATE_PER_KM,
       status: 'done'
     }).eq('id', open.id);
     if (error) throw error;
@@ -320,24 +371,50 @@ async function saveStop(){
   btn.disabled = false; btn.textContent = 'Save';
 }
 
+// Din khatam = office wapas. Pehle sirf chalu leg band hoti thi jahan aadmi
+// khada tha, isliye aakhri stop se office tak ka km kabhi gina hi nahi jaata
+// tha. Ab wo wapsi ki leg alag se banti hai, office par khatam hoti hai.
 async function endDay(){
-  if (!confirm('Din khatam karein?')) return;
+  if (!confirm('Din khatam karein? Aakhri jagah se office tak ka km bhi jud jayega.')) return;
+  const now = new Date().toISOString();
   try {
     const p = await getPos();
     const open = STOPS.find(s => !s.end_time);
+
+    // 1. Agar raste me the, to wahin band karo — yahi aakhri stop hai.
     if (open){
       const d = km(open.start_lat, open.start_lng, p.lat, p.lng);
       await db.from('trial_hr_trips').update({
-        end_time: new Date().toISOString(),
-        end_lat: p.lat, end_lng: p.lng,
-        end_location_name: 'Office wapas',
-        purpose: 'day_end',
+        end_time: now, end_lat: p.lat, end_lng: p.lng,
+        end_location_name: $('fPlace') && $('fPlace').value.trim() ? $('fPlace').value.trim() : 'Aakhri stop',
         distance_km: Number(d.toFixed(2)),
-        duration_minutes: mins(open.start_time, new Date()),
-        petrol_amount: Number((d * Number(USER.petrol_rate_per_km || 0)).toFixed(2)),
+        duration_minutes: mins(open.start_time, now),
+        petrol_amount: Number((d * RATE_PER_KM).toFixed(2)),
+        petrol_rate_per_km: RATE_PER_KM,
         status: 'done'
       }).eq('id', open.id);
     }
+
+    // 2. Jahan abhi hain wahan se office tak ki wapsi leg.
+    const back = km(p.lat, p.lng, OFFICE.lat, OFFICE.lng);
+    await db.from('trial_hr_trips').insert({
+      member_id: USER.id,
+      trip_date: istToday(),
+      start_time: now,
+      start_lat: p.lat, start_lng: p.lng,
+      start_location_name: 'Wapsi',
+      end_time: new Date().toISOString(),
+      end_lat: OFFICE.lat, end_lng: OFFICE.lng,
+      end_location_name: OFFICE.name,
+      purpose: 'day_end',
+      distance_km: Number(back.toFixed(2)),
+      duration_minutes: 0,
+      petrol_amount: Number((back * RATE_PER_KM).toFixed(2)),
+      petrol_rate_per_km: RATE_PER_KM,
+      status: 'done',
+      approval_status: 'pending'
+    });
+
     await loadToday();
   } catch(e){ showErr(e.message); }
 }
