@@ -465,6 +465,25 @@ async function apiAll(path, pageSize) {
   return all;
 }
 
+// ══════════ KAUN KHOL SAKTA HAI ══════════
+// Pehle yahan sirf role ki list thi. Do dikkat:
+//  - Rekha ko outstanding/payments ka access diya gaya tha, par role
+//    stitching hone ki wajah se page khulta hi nahi tha.
+//  - Rajendra ka access jaan-boojh kar false kiya gaya tha, par role admin
+//    hone ki wajah se page phir bhi khul jaata tha.
+// Ab access-control ka faisla pehle chalta hai, role baad me.
+function canOpenMoney(m, moduleId) {
+  if (!m) return false;
+  var role = String(m.role || '').toLowerCase();
+  if (role === 'owner') return true;             // owner kabhi lock na ho
+  var ma = m.module_access;
+  if (ma && typeof ma === 'string') { try { ma = JSON.parse(ma); } catch(e){ ma = null; } }
+  ma = ma || {};
+  if (ma[moduleId] === true) return true;        // diya gaya hai → khulega
+  if (ma[moduleId] === false) return false;      // hataya gaya hai → band
+  return ['admin','accounts','accountant'].indexOf(role) !== -1;
+}
+
 async function doLogin() {
   const phone = document.getElementById('loginPhone').value.trim();
   const errEl = document.getElementById('loginErr');
@@ -476,8 +495,8 @@ async function doLogin() {
     const members = await api('/rest/v1/trial_team_members?phone=eq.' + phone + '&active=eq.true&select=*');
     if (!members || members.length === 0) { errEl.textContent = 'Number registered nahi'; errEl.classList.add('show'); btn.disabled = false; btn.innerHTML = 'View Payments →'; return; }
     const m = members[0];
-    if (!['admin','owner','accounts'].includes((m.role||'').toLowerCase())) {
-      errEl.textContent = 'Sirf Admin/Owner/Accounts ke liye';
+    if (!canOpenMoney(m, 'payments')) {
+      errEl.textContent = 'Aapko payments ka access nahi hai — admin se bolo';
       errEl.classList.add('show'); btn.disabled = false; btn.innerHTML = 'View Payments →'; return;
     }
     state.admin = m;
@@ -495,7 +514,7 @@ async function autoLogin() {
     const members = await api('/rest/v1/trial_team_members?phone=eq.' + phone + '&active=eq.true&select=*');
     if (!members || members.length === 0) return;
     const m = members[0];
-    if (!['admin','owner','accounts'].includes((m.role||'').toLowerCase())) return;
+    if (!canOpenMoney(m, 'payments')) return;   // access hat jaye to purana session bhi chhoote
     state.admin = m;
     document.getElementById('loginScreen').style.display = 'none';
     document.getElementById('mainApp').classList.add('active');

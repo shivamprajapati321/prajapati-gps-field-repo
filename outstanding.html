@@ -532,6 +532,25 @@ async function apiAll(path, pageSize) {
 }
 
 // ─── LOGIN ───
+// ══════════ KAUN KHOL SAKTA HAI ══════════
+// Pehle yahan sirf role ki list thi. Do dikkat:
+//  - Rekha ko outstanding/payments ka access diya gaya tha, par role
+//    stitching hone ki wajah se page khulta hi nahi tha.
+//  - Rajendra ka access jaan-boojh kar false kiya gaya tha, par role admin
+//    hone ki wajah se page phir bhi khul jaata tha.
+// Ab access-control ka faisla pehle chalta hai, role baad me.
+function canOpenMoney(m, moduleId) {
+  if (!m) return false;
+  var role = String(m.role || '').toLowerCase();
+  if (role === 'owner') return true;             // owner kabhi lock na ho
+  var ma = m.module_access;
+  if (ma && typeof ma === 'string') { try { ma = JSON.parse(ma); } catch(e){ ma = null; } }
+  ma = ma || {};
+  if (ma[moduleId] === true) return true;        // diya gaya hai → khulega
+  if (ma[moduleId] === false) return false;      // hataya gaya hai → band
+  return ['admin','accounts','accountant'].indexOf(role) !== -1;
+}
+
 async function doLogin() {
   const phone = document.getElementById('loginPhone').value.trim();
   const errEl = document.getElementById('loginErr');
@@ -550,8 +569,8 @@ async function doLogin() {
     }
     const m = members[0];
     const role = (m.role || '').toLowerCase();
-    if (!['admin', 'owner', 'accounts', 'accountant'].includes(role)) {
-      errEl.textContent = 'Sirf Admin/Owner/Accounts ke liye';
+    if (!canOpenMoney(m, 'outstanding')) {
+      errEl.textContent = 'Aapko outstanding ka access nahi hai — admin se bolo';
       errEl.classList.add('show');
       btn.disabled = false; btn.innerHTML = 'View Outstanding →';
       return;
