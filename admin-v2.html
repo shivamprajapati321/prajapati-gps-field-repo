@@ -5596,13 +5596,11 @@ function runDashboardWidgets() {
     var mod = btn.getAttribute('data-need');
     btn.style.display = userCanSeeModule(state.admin, mod) ? '' : 'none';
   });
-  // Hide finance-only quick action for non-finance roles
-  var qoBtn = $('quickOutstandingBtn');
-  if (qoBtn) {
-    var qRole = String((state.admin && state.admin.role) || '').toLowerCase();
-    var qMoney = ['owner','admin','accountant','operations_manager','ops_manager'].indexOf(qRole) !== -1;
-    qoBtn.style.display = qMoney ? '' : 'none';
-  }
+  // Paise wale blocks ek hi niyam se chhupte hain — canSeeDashBlock('money').
+  // Pehle yahan role ki alag list thi jisme operations_manager bhi tha,
+  // aur ye code dashboard filter ke BAAD chalta tha, isliye Outstanding ka
+  // button Kajal ko wapas dikh jaata tha.
+  applyDashboardFilter();
   loadDashStats();
   loadCampaignPulse();
   loadGpsSplit();
