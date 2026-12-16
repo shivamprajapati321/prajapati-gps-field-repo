@@ -56,6 +56,21 @@ label{font-size:12px;color:var(--sec);display:block;margin-bottom:4px}
 .leg{font-size:11.5px;color:var(--muted);padding-bottom:9px}
 .note{background:var(--amber-bg);color:var(--amber);padding:10px 12px;
       border-radius:9px;font-size:12.5px;line-height:1.55;margin-top:12px}
+.sumwrap{overflow-x:auto}
+.sum{width:100%;border-collapse:collapse;font-size:13px}
+.sum th{text-align:left;font-size:11px;font-weight:600;color:var(--sec);
+        text-transform:uppercase;letter-spacing:.4px;padding:7px 8px;
+        border-bottom:1px solid var(--bd);white-space:nowrap}
+.sum td{padding:8px;border-bottom:1px solid var(--bd);vertical-align:top}
+.sum .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sum .dt{font-weight:600;white-space:nowrap}
+.sum tr.sub td{border-bottom:2px solid var(--bd);font-weight:600}
+.sum tr.sub td.lbl{color:var(--sec);font-weight:400;font-size:12px}
+.sum tr:last-child td{border-bottom:0}
+.sumtop{display:flex;justify-content:space-between;align-items:baseline;
+        gap:12px;margin-bottom:12px;flex-wrap:wrap}
+.sumtop .big{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.sumtop .sml{font-size:12px;color:var(--sec)}
 .empty{text-align:center;color:var(--muted);padding:34px 16px;font-size:14px}
 .err{background:#FEE2E2;color:#991B1B;padding:10px 12px;border-radius:9px;
      font-size:13px;margin-bottom:12px}
@@ -510,7 +525,11 @@ async function loadHistory(){
     (byKey[k] = byKey[k] || []).push(r);
   });
   const nameOf = id => (MEMBERS.find(m => m.id === id) || {}).name || '';
-  $('histOut').innerHTML = Object.keys(byKey).sort().reverse().map(k => {
+
+  // Owner ko sabse pehle date-wise km dikhta hai. Poora timeline niche
+  // rehta hai — pehle ginti, phir detail.
+  $('histOut').innerHTML = summaryHtml(rows, nameOf) +
+    Object.keys(byKey).sort().reverse().map(k => {
     const [d, mid] = k.split('||');
     const who = nameOf(mid);
     const label = new Date(d+'T00:00:00').toLocaleDateString('en-IN',
@@ -518,6 +537,65 @@ async function loadHistory(){
                   + (who && who !== USER.name ? ' · ' + who : '');
     return '<div class="card">' + dayHtml(byKey[k], label) + '</div>';
   }).join('');
+}
+
+// Date ke hisaab se km aur petrol. Ek din me kai log hon to har aadmi ki
+// apni line, aur niche us din ka jod.
+function summaryHtml(rows, nameOf){
+  const done = (rows || []).filter(r => r.end_time);
+  if (!done.length) return '';
+
+  const byDate = {};
+  done.forEach(r => {
+    const d = r.trip_date;
+    const mid = String(r.member_id || '');
+    byDate[d] = byDate[d] || {};
+    const c = byDate[d][mid] = byDate[d][mid] || { km:0, rs:0, stops:0 };
+    c.km += Number(r.distance_km || 0);
+    c.rs += Number(r.petrol_amount || 0);
+    if (r.purpose !== 'day_end') c.stops++;
+  });
+
+  const dates = Object.keys(byDate).sort().reverse();
+  let gKm = 0, gRs = 0, people = {};
+  dates.forEach(d => Object.keys(byDate[d]).forEach(mid => {
+    gKm += byDate[d][mid].km; gRs += byDate[d][mid].rs; people[mid] = 1;
+  }));
+
+  let h = '<div class="card">'
+    + '<div class="sumtop"><div>'
+    + '<div class="big">' + gKm.toFixed(1) + ' km</div>'
+    + '<div class="sml">' + dates.length + ' din · ' + Object.keys(people).length + ' log</div></div>'
+    + '<div style="text-align:right"><div class="big">₹' + Math.round(gRs).toLocaleString('en-IN') + '</div>'
+    + '<div class="sml">petrol · ₹' + RATE_PER_KM + '/km</div></div></div>'
+    + '<div class="sumwrap"><table class="sum"><thead><tr>'
+    + '<th>Date</th><th>Naam</th><th class="n">Stop</th><th class="n">Km</th><th class="n">₹</th>'
+    + '</tr></thead><tbody>';
+
+  dates.forEach(d => {
+    const label = new Date(d + 'T00:00:00').toLocaleDateString('en-IN',
+                  { weekday:'short', day:'numeric', month:'short' });
+    const mids = Object.keys(byDate[d]);
+    let dKm = 0, dRs = 0;
+    mids.forEach((mid, i) => {
+      const c = byDate[d][mid];
+      dKm += c.km; dRs += c.rs;
+      h += '<tr><td class="dt">' + (i === 0 ? esc(label) : '') + '</td>'
+         + '<td>' + esc(nameOf(mid) || '—') + '</td>'
+         + '<td class="n">' + c.stops + '</td>'
+         + '<td class="n">' + c.km.toFixed(1) + '</td>'
+         + '<td class="n">' + Math.round(c.rs).toLocaleString('en-IN') + '</td></tr>';
+    });
+    // Ek din me ek hi aadmi ho to jod ki line fizool hai
+    if (mids.length > 1) {
+      h += '<tr class="sub"><td></td><td class="lbl">us din ka jod</td>'
+         + '<td class="n"></td><td class="n">' + dKm.toFixed(1) + '</td>'
+         + '<td class="n">' + Math.round(dRs).toLocaleString('en-IN') + '</td></tr>';
+    }
+  });
+
+  h += '</tbody></table></div></div>';
+  return h;
 }
 
 function show(v){
