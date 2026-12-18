@@ -997,7 +997,7 @@ function populateReportFilters(){
   var uniqCats=[]; allCats.forEach(function(n){ if(uniqCats.indexOf(n)===-1)uniqCats.push(n); });
   $('fltCategory').innerHTML='<option value="">All categories</option>'+uniqCats.map(function(n){return '<option value="'+esc(n)+'">'+esc(n)+'</option>';}).join('');
   $('fltMember').innerHTML='<option value="">All members</option>'+state.members.map(function(m){return '<option value="'+esc(m.phone)+'">'+esc(m.name||m.phone)+'</option>';}).join('');
-  $('fltCampaign').innerHTML='<option value="">All campaigns</option>'+state.campaigns.map(function(c){return '<option value="'+esc(c.key)+'">'+esc(c.name)+'</option>';}).join('');
+  $('fltCampaign').innerHTML='<option value="">All campaigns</option>'+state.campaigns.map(function(c){return '<option value="'+esc(c.key)+'">'+esc(c.order_no ? c.name+' · '+c.order_no : c.name)+'</option>';}).join('');
   // Sab filter dropdowns ko searchable banao (re-callable, value preserve)
   makeSearchable('fltType','Type search…');
   makeSearchable('fltStatus','Status search…');
@@ -1021,10 +1021,17 @@ async function loadMembers(){
 async function loadCampaigns(){
   try{
     var d = await api('/trial_campaigns?select=*&limit=1000');
-    state.campaigns = (d||[]).map(function(c){ return { key:c.campaign_key||c.key||c.id, name:c.campaign_name||c.name||c.campaign_key||c.key||'Untitled' }; });
+    state.campaigns = (d||[]).map(function(c){ return { key:c.campaign_key||c.key||c.id, name:c.campaign_name||c.name||c.campaign_key||c.key||'Untitled', order_no:c.order_no||'' }; });
+    // order number lookup: key se, aur naam se (fallback)
+    state.orderNo = {};
+    state.campaigns.forEach(function(c){
+      if(!c.order_no) return;
+      state.orderNo['k:'+String(c.key)] = c.order_no;
+      state.orderNo['n:'+String(c.name).trim().toLowerCase()] = c.order_no;
+    });
     // sort by name client-side (avoids server order on missing column)
     state.campaigns.sort(function(a,b){ return String(a.name).localeCompare(String(b.name)); });
-    buildSearchDropdown('campaign', state.campaigns.map(function(c){ return { value:c.key, label:c.name }; }), 'Campaign select karo…');
+    buildSearchDropdown('campaign', state.campaigns.map(function(c){ return { value:c.key, label:(c.order_no ? c.name+' · '+c.order_no : c.name) }; }), 'Campaign select karo…');
   }catch(e){ console.warn('campaigns',e); }
 }
 async function loadCategories(){
@@ -1056,7 +1063,8 @@ async function saveExpense(){
   if (state.type==='campaign'){
     var ck=state.sd.campaign.value;
     if(!ck){ st.innerHTML='<span style="color:var(--danger);font-size:12.5px">Campaign select karo</span>'; return; }
-    var cname=state.sd.campaign.label||ck;
+    var _cObj=state.campaigns.filter(function(x){ return String(x.key)===String(ck); })[0];
+    var cname=(_cObj&&_cObj.name)||state.sd.campaign.label||ck;
     var mph=state.sd.member.value;
     var mname=state.sd.member.label||'';
     payload.campaign_key=ck; payload.campaign_name=cname;
@@ -1198,7 +1206,7 @@ function renderSummary(){
     if((e.approval_status||'approved')==='pending') pending+=amt;
     // campaign-wise (only campaign type, exclude rejected)
     if(e.expense_type==='campaign' && (e.approval_status||'approved')!=='rejected'){
-      var k = getWork(e.campaign_name)||'—';
+      var k = getWork(e.campaign_name, e.campaign_key)||'—';
       if(!byCamp[k]) byCamp[k]={total:0,food:0,auto:0,hotel:0,bus:0,transport:0,other:0,count:0};
       byCamp[k].total+=amt; byCamp[k].count++;
       byCamp[k].food+=+e.food_amount||0; byCamp[k].auto+=+e.auto_amount||0;
@@ -1250,7 +1258,7 @@ function renderExpenseTable(){
     var srcTag = e.source==='field' ? ' <span class="tag" style="background:#EEF2FF;color:#4338CA">field</span>' : '';
     var _isAdv = /^advance$/i.test(String(e.internal_category||'').trim());
     var forCol = e.expense_type==='campaign'
-      ? esc(getWork(e.campaign_name))
+      ? esc(getWork(e.campaign_name, e.campaign_key))
       : (_isAdv
           ? '<span style="display:inline-flex;align-items:center;gap:4px;background:#EDE9FE;color:#5B21B6;border:1px solid #C4B5FD;border-radius:6px;padding:2px 7px;font-size:11px;font-weight:700" title="Ye ADVANCE hai — HR app ke Advance section me recovery track hoti hai">🏦 ADVANCE</span>'
           : esc(e.internal_category||'—'));
@@ -1304,7 +1312,19 @@ function renderExpenseTable(){
     return '<tr><td>'+d+'</td><td>'+typeTag+srcTag+'</td><td>'+forCol+'</td><td style="font-weight:600">'+partyCol+'</td><td style="color:var(--ink-700)">'+esc(detail||'—')+'</td><td style="font-weight:700;font-family:JetBrains Mono,monospace">'+fmt(e.total_amount)+'</td><td>'+apCol+'</td><td>'+statusTag+payBtn+slipBtn+voucherBtn+'</td><td>'+rc+detailBtn+editBtn+'</td></tr>';
   }).join('');
 }
-function getWork(name){ var s=String(name||'').trim(); var i=s.search(/[·\-–—|]/); if(i>0)s=s.slice(0,i).trim(); return s||name||'—'; }
+function orderNoFor(key, name){
+  var m = (state && state.orderNo) || {};
+  return m['k:'+String(key||'')] || m['n:'+String(name||'').trim().toLowerCase()] || '';
+}
+function getWork(name, key){
+  var s=String(name||'').trim(); var i=s.search(/[·\-–—|]/); if(i>0)s=s.slice(0,i).trim();
+  s = s||name||'—';
+  var on = orderNoFor(key, name);
+  if(!on) return s;
+  // purane order no me naam already hai -> dobara mat dikhao
+  if(on.toLowerCase().indexOf(s.toLowerCase())===0) return on;
+  return s+' · '+on;
+}
 function headsSummary(e){ var p=[]; if(+e.food_amount)p.push('F'+e.food_amount); if(+e.auto_amount)p.push('A'+e.auto_amount); if(+e.hotel_amount)p.push('H'+e.hotel_amount); if(+e.bus_amount)p.push('B'+e.bus_amount); if(+e.transport_amount)p.push('T'+e.transport_amount); if(+e.other_amount)p.push('O'+e.other_amount); return p.join('+'); }
 var _payId = null;
 function markPaid(id){
@@ -1314,7 +1334,7 @@ function markPaid(id){
   var body = $('expensePayBody');
   var html = '';
   var _dIsAdv = /^advance$/i.test(String(e.internal_category||'').trim());
-  html += '<div style="background:#f8f9fc;border-radius:10px;padding:12px;margin-bottom:14px"><div style="font-weight:700;color:var(--navy)">'+esc(e.team_member_name||e.internal_party||'—')+'</div><div style="font-size:12px;color:var(--text-dim)">'+esc(getWork(e.campaign_name)||e.internal_category||'')+' · '+fmt(e.total_amount)+'</div></div>';
+  html += '<div style="background:#f8f9fc;border-radius:10px;padding:12px;margin-bottom:14px"><div style="font-weight:700;color:var(--navy)">'+esc(e.team_member_name||e.internal_party||'—')+'</div><div style="font-size:12px;color:var(--text-dim)">'+esc(getWork(e.campaign_name, e.campaign_key)||e.internal_category||'')+' · '+fmt(e.total_amount)+'</div></div>';
   if (_dIsAdv) {
     html += '<div style="background:#EDE9FE;border:1px solid #C4B5FD;border-radius:10px;padding:11px 13px;margin-bottom:14px;font-size:12.5px;color:#5B21B6">'+
       '<b>🏦 Ye ADVANCE hai</b><br>Yahan sirf paisa dene ka record hai. Salary se kitna katega — wo <b>HR app → Advance</b> me set/track hota hai.</div>';
@@ -1656,7 +1676,7 @@ async function showExpenseDetail(id){
   html += r('Date', e.expense_date);
   html += r('Type', (e.expense_type==='campaign'?'Campaign':'Internal')+(e.source==='field'?' (field)':''));
   if(e.expense_type==='campaign'){
-    html += r('Campaign', getWork(e.campaign_name));
+    html += r('Campaign', getWork(e.campaign_name, e.campaign_key));
     if(e.location) html += r('Location', e.location);
   } else {
     html += r('Category', e.internal_category);
@@ -1939,7 +1959,7 @@ async function expenseSlipPDF(id){
   // Info rows
   var y=138; doc.setTextColor(40,40,40);
   function info(l,v){ doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(110,110,110); doc.text(String(l),M,y); doc.setFont('helvetica','normal'); doc.setTextColor(30,30,30); doc.text(String(v==null?'-':v),M+90,y); y+=18; }
-  info('Campaign', getWork(e.campaign_name)||'-');
+  info('Campaign', getWork(e.campaign_name, e.campaign_key)||'-');
   info('Member', e.team_member_name||'-');
   if(e.location) info('Location', e.location);
   // ⭐ WORK QUANTITY row (us din ka kaam)
@@ -2009,7 +2029,7 @@ async function payVoucherPDF(id){
   var y=140; doc.setTextColor(40,40,40);
   function info(l,v){ doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(110,110,110); doc.text(String(l),M,y); doc.setFont('helvetica','normal'); doc.setTextColor(30,30,30); doc.text(String(v==null?'-':v),M+95,y); y+=17; }
   info('Paid To', e.team_member_name||'-');
-  info('Campaign', getWork(e.campaign_name)||'-');
+  info('Campaign', getWork(e.campaign_name, e.campaign_key)||'-');
   info('Expense Date', e.expense_date||'-');
   y+=6; doc.setFillColor(243,244,248); doc.rect(M,y,W-2*M,20,'F');
   doc.setFont('helvetica','bold'); doc.setFontSize(8.5); doc.setTextColor(11,25,87); doc.text('BANK DETAILS',M+8,y+14); y+=28;
@@ -2036,14 +2056,14 @@ async function payVoucherPDF(id){
 
 function exportExpensesExcel(){
   if(typeof XLSX==='undefined'){ toast('Excel lib loading…'); return; }
-  var aoa=[['Date','Type','For/Category','Party/Member','Member','Location','Food','Hotel','Transport','Other','Detail','Total','Status','Paid Via']];
+  var aoa=[['Date','Type','For/Category','Order No','Party/Member','Member','Location','Food','Hotel','Transport','Other','Detail','Total','Status','Paid Via']];
   var total=0;
   state.expenses.forEach(function(e){
     total+=+e.total_amount||0;
     var party=e.expense_type==='campaign'?(e.team_member_name||''):(e.internal_party||'');
-    aoa.push([e.expense_date,e.expense_type,e.expense_type==='campaign'?getWork(e.campaign_name):e.internal_category,party,e.team_member_name||'',e.location||'',e.food_amount||0,e.hotel_amount||0,e.transport_amount||0,e.other_amount||0,e.internal_details||e.other_description||'',e.total_amount||0,e.payment_status,e.paid_via||'']);
+    aoa.push([e.expense_date,e.expense_type,e.expense_type==='campaign'?getWork(e.campaign_name):e.internal_category,e.expense_type==='campaign'?(orderNoFor(e.campaign_key, e.campaign_name)||''):'',party,e.team_member_name||'',e.location||'',e.food_amount||0,e.hotel_amount||0,e.transport_amount||0,e.other_amount||0,e.internal_details||e.other_description||'',e.total_amount||0,e.payment_status,e.paid_via||'']);
   });
-  aoa.push(['','','','','','','','','','','TOTAL',total,'','']);
+  aoa.push(['','','','','','','','','','','','TOTAL',total,'','']);
   var ws=XLSX.utils.aoa_to_sheet(aoa); var wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,ws,'Expenses');
   XLSX.writeFile(wb,'Expenses_'+(getPresetRange().from||'all')+'_to_'+(getPresetRange().to||'all')+'.xlsx');
@@ -2066,7 +2086,7 @@ function buildReportNode(){
   state.expenses.forEach(function(e){ var a=+e.total_amount||0; total+=a; if(e.payment_status==='paid')paid+=a;else unpaid+=a; if(e.expense_type==='campaign')camp+=a;else intl+=a; });
   var rows=state.expenses.map(function(e,i){
     var bg=i%2?'#FAFBFC':'#fff';
-    var forCol=e.expense_type==='campaign'?getWork(e.campaign_name):(e.internal_category||'—');
+    var forCol=e.expense_type==='campaign'?getWork(e.campaign_name, e.campaign_key):(e.internal_category||'—');
     var party=e.expense_type==='campaign'?(e.team_member_name||'—'):(e.internal_party||'—');
     var detail=e.expense_type==='campaign'?[e.location,headsSummary(e)].filter(Boolean).join(' · '):[e.internal_details].filter(Boolean).join(' · ');
     var d=e.expense_date?new Date(e.expense_date).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'2-digit'}):'—';

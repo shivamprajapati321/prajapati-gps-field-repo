@@ -181,7 +181,7 @@ function loadAssignedCampaigns(){
         return;
       }
       var inList = keys.map(function(k){ return encodeURIComponent(k); }).join(',');
-      return api('/trial_campaigns?key=in.('+inList+')&select=key,name,client_name,completed').then(function(camps){
+      return api('/trial_campaigns?key=in.('+inList+')&select=key,name,client_name,completed,order_no').then(function(camps){
         var byKey = {}; (camps||[]).forEach(function(c){ byKey[c.key]=c; });
         // Assignment order rakho; completed bhi include karo (back-dated kharche ke liye)
         var list = [];
@@ -199,6 +199,12 @@ function loadAssignedCampaigns(){
 }
 
 // Searchable campaign dropdown render
+// campaign key -> order number
+function ordNo(key){
+  var l = (state && state.campaigns) || [];
+  for (var i=0;i<l.length;i++) if (String(l[i].key)===String(key)) return l[i].order_no||'';
+  return '';
+}
 function renderCampaignOptions(list){
   var sel = $('expCampaign');
   var search = $('campSearch');
@@ -211,11 +217,12 @@ function renderCampaignOptions(list){
   if (search) search.style.display = list.length >= 5 ? 'block' : 'none';
   var q = (search && search.value || '').toLowerCase().trim();
   var filtered = q
-    ? list.filter(function(c){ return (c.name||c.key||'').toLowerCase().indexOf(q) !== -1; })
+    ? list.filter(function(c){ return ((c.name||c.key||'')+' '+(c.order_no||'')).toLowerCase().indexOf(q) !== -1; })
     : list;
   var opts = '<option value="">Campaign select karo…</option>';
   filtered.forEach(function(c){
-    opts += '<option value="'+esc(c.key)+'">'+esc(c.name||c.key)+'</option>';
+    var _on = c.order_no ? ' · '+c.order_no : '';
+    opts += '<option value="'+esc(c.key)+'">'+esc((c.name||c.key)+_on)+'</option>';
   });
   if (!filtered.length) opts = '<option value="">Koi match nahi — search badlo</option>';
   sel.innerHTML = opts;
@@ -381,7 +388,8 @@ function renderExpCard(e){
   if (+e.bus_amount>0)   parts.push('🚌'+e.bus_amount);
   if (+e.other_amount>0) parts.push('📦'+e.other_amount);
   var catStr = parts.join(' · ');
-  var campStr = e.campaign_name ? (' · '+e.campaign_name) : '';
+  var _eOn = ordNo(e.campaign_key);
+  var campStr = e.campaign_name ? (' · '+e.campaign_name+(_eOn ? ' · '+_eOn : '')) : '';
   var rejRow = (e.approval_status==='rejected' && e.reject_reason) ? '<div class="erem">❌ '+esc(e.reject_reason)+'</div>' : '';
   var remRow = e.remark ? '<div class="erem">📝 '+esc(e.remark)+'</div>' : '';
   // Payment proof — paid hone pe mode + receipt photo dikhe
@@ -428,7 +436,7 @@ function slipPDF(id){
   doc.text('Date: '+(e.expense_date||'-'),W-M,116,{align:'right'});
   var y=138; doc.setTextColor(40,40,40);
   function info(l,v){ doc.setFont('helvetica','bold'); doc.setFontSize(9); doc.setTextColor(110,110,110); doc.text(String(l),M,y); doc.setFont('helvetica','normal'); doc.setTextColor(30,30,30); doc.text(String(v==null?'-':v),M+90,y); y+=18; }
-  info('Campaign', e.campaign_name||'-');
+  info('Campaign', (e.campaign_name||'-')+(ordNo(e.campaign_key) ? ' · '+ordNo(e.campaign_key) : ''));
   info('Member', e.team_member_name||'-');
   y+=4; doc.setFillColor(243,244,248); doc.rect(M,y,W-2*M,22,'F');
   doc.setFont('helvetica','bold'); doc.setFontSize(8.5); doc.setTextColor(26,41,128);
