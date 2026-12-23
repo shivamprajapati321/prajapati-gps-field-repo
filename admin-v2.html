@@ -1056,7 +1056,15 @@ label {
 .assign-row .status-pill.unassigned { background: var(--bg); color: var(--text-3); }
 
 /* ═══ Daily Assignments upgrade ═══ */
-.assign-row { grid-template-columns: auto auto 1.4fr 1.9fr 132px 92px auto; }
+.assign-row { grid-template-columns: auto auto 1.4fr 1.9fr 150px 132px 92px auto; }
+.da-team {
+  width: 144px; padding: 8px 8px; font-size: 12px;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--card);
+  outline: none; color: var(--text-3);
+}
+.da-team:focus { border-color: var(--accent); }
+.da-team:disabled { background: var(--bg); color: var(--text-3); cursor: not-allowed; }
+.da-team.set { color: #6D28D9; font-weight: 700; background: #F1EAFE; border-color: #D6C6F6; }
 .da-vendor {
   width: 126px; padding: 8px 8px; font-size: 12px;
   border: 1px solid var(--border); border-radius: 7px; background: var(--card);
@@ -9109,6 +9117,86 @@ function daSaveVendor(el) {
 }
 
 // ══════════════════════════════════════════════════════════════
+// TEAM — us din kiske saath gaya
+// Khali = akela (Self). Bhara = saathi ka phone. Expense bhi
+// yahi se team uthata hai, isliye entry sirf ek jagah hoti hai.
+// ══════════════════════════════════════════════════════════════
+function daTeamLabel(phone, list) {
+  if (!phone) return '';
+  var pool = list || (p_daState && p_daState.members) || [];
+  var m = pool.filter(function (x) { return String(x.phone) === String(phone); })[0];
+  return m ? ((m.name || m.phone) + ' \u00b7 ' + m.phone) : String(phone);
+}
+
+function daTeamInput(m, date, current) {
+  var cur = (current && current.team_with) ? String(current.team_with) : '';
+  return '<input class="da-team' + (cur ? ' set' : '') + '" type="text" list="daTeamList"' +
+         ' placeholder="Self" title="Kiske saath gaya — khali chhodo to akela (Self)"' +
+         ' value="' + escapeHtml(daTeamLabel(cur)) + '"' +
+         ' data-phone="' + escapeHtml(m.phone) + '" data-date="' + escapeHtml(date) + '"' +
+         ' data-prev="' + escapeHtml(cur) + '"' +
+         (current ? '' : ' disabled') +
+         ' onchange="daSaveTeam(this)" onfocus="this.select()">';
+}
+
+function daSaveTeam(el) {
+  var phone = el.dataset.phone, date = el.dataset.date;
+  var raw = (el.value || '').trim();
+  var send = null;
+
+  if (raw) {
+    var pool = (p_daState && p_daState.members) || [];
+    var hit = (raw.match(/\d{10}/) || [])[0] || null;
+    if (!hit) {
+      var byName = pool.filter(function (x) {
+        return String(x.name || '').toLowerCase() === raw.toLowerCase();
+      })[0];
+      hit = byName ? String(byName.phone) : null;
+    }
+    if (!hit) {
+      showToast('Naam list me nahi mila — list me se chuniye', 'error');
+      el.value = daTeamLabel(el.dataset.prev); return;
+    }
+    if (hit === String(phone)) {
+      showToast('Apne hi saath team nahi ban sakti', 'error');
+      el.value = daTeamLabel(el.dataset.prev); return;
+    }
+    send = hit;
+  }
+
+  el.classList.toggle('set', send !== null);
+  el.value = daTeamLabel(send);
+
+  fetch(CONFIG.supabaseUrl + '/rest/v1/trial_daily_assignments?member_phone=eq.' +
+        encodeURIComponent(phone) + '&assignment_date=eq.' + date, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: CONFIG.supabaseKey,
+      Authorization: 'Bearer ' + CONFIG.supabaseKey,
+      Prefer: 'return=representation'
+    },
+    body: JSON.stringify({ team_with: send })
+  }).then(function (r) {
+    return r.text().then(function (t) {
+      if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + t.slice(0, 160));
+      return t;
+    });
+  }).then(function () {
+    el.dataset.prev = send || '';
+    if (p_daState && p_daState.assignMap && p_daState.assignMap[phone]) {
+      p_daState.assignMap[phone].team_with = send;
+    }
+    showToast(send ? 'Team: ' + daTeamLabel(send) : 'Akela (Self)', 'success');
+  }).catch(function (e) {
+    console.error('[team]', e);
+    el.value = daTeamLabel(el.dataset.prev);
+    el.classList.toggle('set', !!el.dataset.prev);
+    showToast('Team save fail: ' + e.message, 'error');
+  });
+}
+
+// ══════════════════════════════════════════════════════════════
 // REPORT HELPERS
 // Date maths runs on the STRING, never on a UTC timestamp.
 // new Date('2026-07-25T00:00:00+05:30') is 2026-07-24T18:30Z, so
@@ -9478,6 +9566,16 @@ function loadAssignments() {
     if (dlOld && dlOld.parentNode) dlOld.parentNode.removeChild(dlOld);
     document.body.insertAdjacentHTML('beforeend', dlHtml);
 
+    // ⭐ TEAM PICKER: kiske saath gaya — sab active members ek shared <datalist> me
+    var tlHtml = '<datalist id="daTeamList">';
+    members.forEach(function(x) {
+      tlHtml += '<option value="' + escapeHtml(daTeamLabel(x.phone, members)) + '"></option>';
+    });
+    tlHtml += '</datalist>';
+    var tlOld = document.getElementById('daTeamList');
+    if (tlOld && tlOld.parentNode) tlOld.parentNode.removeChild(tlOld);
+    document.body.insertAdjacentHTML('beforeend', tlHtml);
+
     var html = '';
     members.forEach(function(m) {
       var current = assignMap[m.phone];
@@ -9515,6 +9613,7 @@ function loadAssignments() {
                     'onchange="daPickCampaign(this)" onfocus="this.select()">' +
                   (current ? '<button class="da-clear" title="Remove assignment" onclick="daClearAssign(\'' + m.phone + '\',\'' + date + '\')">\u00d7</button>' : '') +
                 '</div>' +
+                daTeamInput(m, date, current) +
                 daVendorSelect(m.phone, date, current) +
                 '<input class="da-target' + (current && !current.quantity ? ' empty' : '') + '" type="number" min="0" step="5" ' +
                   'placeholder="target" title="Aaj ka rickshaw target" ' +

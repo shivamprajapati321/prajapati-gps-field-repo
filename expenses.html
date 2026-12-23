@@ -1145,10 +1145,45 @@ async function loadExpenses(){
   if(cat) qs+='&internal_category=eq.'+encodeURIComponent(cat);
   try{
     state.expenses = await api(qs) || [];
+    await loadTeamMap(from, to);
     renderExpenseTable();
     renderSummary();
     updateQuickCounts();
   }catch(e){ tbody.innerHTML='<tr><td style="color:var(--danger);padding:18px">'+esc(e.message)+'</td></tr>'; }
+}
+
+// ══════════════════════════════════════════════════════════════
+// TEAM MAP — us din kaun kiske saath gaya
+// Daily assignments me bhara jaata hai; yahan sirf padha jaata hai.
+// Ek hi baar load, phir detail aur Excel dono isi se chalte hain.
+// ══════════════════════════════════════════════════════════════
+async function loadTeamMap(from, to){
+  state.teamMap = {};
+  try{
+    var q = '/trial_daily_assignments?select=member_phone,assignment_date,team_with&limit=20000';
+    if(from) q += '&assignment_date=gte.' + from;
+    if(to)   q += '&assignment_date=lte.' + to;
+    var rows = await api(q) || [];
+    rows.forEach(function(a){
+      state.teamMap[a.member_phone + '|' + a.assignment_date] = a.team_with || '';
+    });
+  }catch(err){ console.warn('[teamMap]', err); }
+}
+
+// '' = us din akela (Self). null = us din ki assignment hi nahi mili.
+function teamFor(e){
+  var ph = e.team_member_phone || '';
+  if(!ph || !e.expense_date || !state.teamMap) return null;
+  var v = state.teamMap[ph + '|' + e.expense_date];
+  return (v === undefined) ? null : v;
+}
+
+function teamLabel(e){
+  var t = teamFor(e);
+  if(t === null) return '';
+  if(!t) return 'Self';
+  var m = (state.members||[]).filter(function(x){ return String(x.phone) === String(t); })[0];
+  return 'with ' + ((m && m.name) ? m.name : t);
 }
 
 // ── Quick filter chips (Approved/Pending/Rejected/Unpaid/Paid/Campaign-wise) ──
@@ -1677,6 +1712,14 @@ async function showExpenseDetail(id){
   html += r('Type', (e.expense_type==='campaign'?'Campaign':'Internal')+(e.source==='field'?' (field)':''));
   if(e.expense_type==='campaign'){
     html += r('Campaign', getWork(e.campaign_name, e.campaign_key));
+    var _tl = teamLabel(e);
+    if(_tl){
+      html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;'
+            + 'background:#F1EAFE;border-radius:8px;padding:9px 11px;margin:5px 0">'
+            + '<span style="color:#6D28D9;font-weight:700;font-size:12.5px">Team</span>'
+            + '<span style="color:#6D28D9;font-weight:800;text-align:right;max-width:62%">'
+            + esc(_tl) + '</span></div>';
+    }
     if(e.location) html += r('Location', e.location);
   } else {
     html += r('Category', e.internal_category);
@@ -2056,14 +2099,14 @@ async function payVoucherPDF(id){
 
 function exportExpensesExcel(){
   if(typeof XLSX==='undefined'){ toast('Excel lib loading…'); return; }
-  var aoa=[['Date','Type','For/Category','Order No','Party/Member','Member','Location','Food','Hotel','Transport','Other','Detail','Total','Status','Paid Via']];
+  var aoa=[['Date','Type','For/Category','Order No','Team','Party/Member','Member','Location','Food','Hotel','Transport','Other','Detail','Total','Status','Paid Via']];
   var total=0;
   state.expenses.forEach(function(e){
     total+=+e.total_amount||0;
     var party=e.expense_type==='campaign'?(e.team_member_name||''):(e.internal_party||'');
-    aoa.push([e.expense_date,e.expense_type,e.expense_type==='campaign'?getWork(e.campaign_name):e.internal_category,e.expense_type==='campaign'?(orderNoFor(e.campaign_key, e.campaign_name)||''):'',party,e.team_member_name||'',e.location||'',e.food_amount||0,e.hotel_amount||0,e.transport_amount||0,e.other_amount||0,e.internal_details||e.other_description||'',e.total_amount||0,e.payment_status,e.paid_via||'']);
+    aoa.push([e.expense_date,e.expense_type,e.expense_type==='campaign'?getWork(e.campaign_name):e.internal_category,e.expense_type==='campaign'?(orderNoFor(e.campaign_key, e.campaign_name)||''):'',teamLabel(e),party,e.team_member_name||'',e.location||'',e.food_amount||0,e.hotel_amount||0,e.transport_amount||0,e.other_amount||0,e.internal_details||e.other_description||'',e.total_amount||0,e.payment_status,e.paid_via||'']);
   });
-  aoa.push(['','','','','','','','','','','','TOTAL',total,'','']);
+  aoa.push(['','','','','','','','','','','','','TOTAL',total,'','']);
   var ws=XLSX.utils.aoa_to_sheet(aoa); var wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,ws,'Expenses');
   XLSX.writeFile(wb,'Expenses_'+(getPresetRange().from||'all')+'_to_'+(getPresetRange().to||'all')+'.xlsx');
