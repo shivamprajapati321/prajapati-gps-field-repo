@@ -1192,7 +1192,10 @@ function setGpsFromPosition(pos){
   state.gps._isMemberOverride = false;
   $('gps-strip').className = 'gps';
   $('gps-strip').innerHTML = '<div class="live"></div><span>GPS locked · '+pos.coords.latitude.toFixed(5)+', '+pos.coords.longitude.toFixed(5)+' · ±'+Math.round(pos.coords.accuracy)+'m</span>';
-  if (!state.gps.address || hasMovedSignificantly(pos.coords)){
+  // Manual mode me pata anchor se aata hai (applyManualGps), isliye
+  // yahan asli jagah ka address mat mangwao — warna wo anchor wale ko
+  // mita dega. Coordinates ko haath nahi lagaya ja raha.
+  if (!isManualMode() && (!state.gps.address || hasMovedSignificantly(pos.coords))){
     fetchReverseGeocode(pos.coords.latitude, pos.coords.longitude);
   }
 }
@@ -1228,20 +1231,54 @@ function hasMovedSignificantly(coords){
   return Math.sqrt(dLat*dLat + dLng*dLng) > 80;
 }
 
+// ══════════════════════════════════════════════════════════════
+// Pata saaf karke banao — display_name seedha mat dikhao.
+// display_name me Google/OSM ke andar ke label aa jaate hain
+// ("Warje, Exit, Warje, ... City, Subdistrict") — naam do baar,
+// aur kaam ka kuch nahi. Yahan sirf wo hisse lete hain jo aadmi
+// padh kar jagah pehchan sake: makaan number + sadak, phir ilaka,
+// sheher, rajya, pin.
+// ══════════════════════════════════════════════════════════════
+function buildAddress(a, fallback){
+  a = a || {};
+  var wanted = [
+    [a.house_number, a.road || a.pedestrian || a.footway].filter(Boolean).join(' '),
+    a.neighbourhood || a.hamlet || a.residential || a.quarter,
+    a.suburb,
+    a.city || a.town || a.village || a.municipality,
+    a.state,
+    a.postcode
+  ];
+  var seen = {}, out = [];
+  for (var i = 0; i < wanted.length; i++){
+    var p = wanted[i];
+    if (!p) continue;
+    p = String(p).trim();
+    var k = p.toLowerCase();
+    if (!p || seen[k]) continue;   // dohra naam hata do
+    seen[k] = 1;
+    out.push(p);
+  }
+  // itna bhi na mile to jo pehle aata tha wahi rehne do
+  if (out.length < 2) return fallback || '';
+  return out.join(', ');
+}
+
 function fetchReverseGeocode(lat, lng){
   state.gps._lastGeocodeAt = { lat: lat, lng: lng };
   var url = 'https://us1.locationiq.com/v1/reverse?key='+CONFIG.locationIqToken+'&lat='+lat+'&lon='+lng+'&format=json&addressdetails=1';
-  fetch(url).then(function(r){ return r.json(); }).then(function(d){
-    state.gps.address = d.display_name;
-    state.gps.addressObj = d.address || {};
-    state.gps.city = (d.address && (d.address.city || d.address.town || d.address.village || d.address.suburb)) || '';
-  }).catch(function(){
+  var addrKey = Number(lat).toFixed(5) + ',' + Number(lng).toFixed(5);
+  function take(d){
+    d = d || {};
+    var a = d.address || {};
+    state.gps.addressObj = a;
+    state.gps.address = buildAddress(a, d.display_name);
+    state.gps.city = a.city || a.town || a.village || a.suburb || '';
+    state.gps._addrFor = addrKey;
+  }
+  fetch(url).then(function(r){ return r.json(); }).then(take).catch(function(){
     fetch('https://nominatim.openstreetmap.org/reverse?format=json&lat='+lat+'&lon='+lng+'&zoom=18&addressdetails=1')
-      .then(function(r){ return r.json(); }).then(function(d){
-        state.gps.address = d.display_name;
-        state.gps.addressObj = d.address || {};
-        state.gps.city = (d.address && (d.address.city || d.address.town || d.address.village || d.address.suburb)) || '';
-      }).catch(function(){});
+      .then(function(r){ return r.json(); }).then(take).catch(function(){});
   });
 }
 
@@ -1288,8 +1325,17 @@ function applyManualGps(){
   state.gps._timestamp = Date.now();
   state.gps._isManual = true;
   state.gps._isMemberOverride = !!override;  // tag for UI/debugging
-  if (!state.gps.address){
-    if (src.anchor_address) state.gps.address = src.anchor_address;
+  // Pehle ye sirf tab chalta tha jab address khali ho. Par watchPosition
+  // phone ki asli jagah ka address pehle hi bhar deta hai, isliye anchor
+  // ka address kabhi lagta hi nahi tha — photo par coordinates anchor ke
+  // aur pata kisi aur jagah ka. Ab anchor badle to pata bhi badlega.
+  var anchorKey = anchorLat.toFixed(5) + ',' + anchorLng.toFixed(5);
+  if (state.gps._addrFor !== anchorKey){
+    if (src.anchor_address){
+      state.gps.address = src.anchor_address;   // jo admin ne set kiya
+      state.gps.addressObj = {};
+    }
+    state.gps._addrFor = anchorKey;
     fetchReverseGeocode(anchorLat, anchorLng);
   }
   return true;
