@@ -1197,6 +1197,7 @@ function setGpsFromPosition(pos){
   // mita dega. Coordinates ko haath nahi lagaya ja raha.
   if (!isManualMode()){
     state.gps._lockAddress = false;   // asli GPS par wapas
+    state.gps._headLine = '';
     if (!state.gps.address || hasMovedSignificantly(pos.coords)){
       fetchReverseGeocode(pos.coords.latitude, pos.coords.longitude);
     }
@@ -1265,6 +1266,19 @@ function buildAddress(a, fallback){
   // itna bhi na mile to jo pehle aata tha wahi rehne do
   if (out.length < 2) return fallback || '';
   return out.join(', ');
+}
+
+// Admin ke set kiye pate se upar wali line (sheher, rajya, desh).
+// "Vishrantwadi, Pune, Maharashtra, India" -> "Pune, Maharashtra, India"
+// "... Dapodi, Pimpri-Chinchwad, Maharashtra 411012, India"
+//                      -> "Pimpri-Chinchwad, Maharashtra, India"
+function anchorHeading(addr){
+  if (!addr) return '';
+  var parts = String(addr).split(',').map(function(x){
+    return x.replace(/\d{6}/g, '').trim();   // pin hata do
+  }).filter(Boolean);
+  if (parts.length < 2) return '';
+  return parts.slice(-3).join(', ');
 }
 
 function fetchReverseGeocode(lat, lng){
@@ -1343,8 +1357,10 @@ function applyManualGps(){
       // Admin ne jo pata set kiya, wahi photo par aayega.
       state.gps.address = src.anchor_address;
       state.gps._lockAddress = true;
+      state.gps._headLine = anchorHeading(src.anchor_address);
     } else {
       state.gps._lockAddress = false;
+      state.gps._headLine = '';
     }
     // Geocode phir bhi karo — par sirf sheher/rajya/pin ki line ke liye.
     fetchReverseGeocode(anchorLat, anchorLng);
@@ -2185,7 +2201,7 @@ function updateCamStampPreview(){
   var city = a.city || a.town || a.village || a.suburb || a.county || '—';
   var stateName = a.state || '';
   var country = a.country || 'India';
-  var cityLine = [city, stateName, country].filter(Boolean).join(', ');
+  var cityLine = state.gps._headLine || [city, stateName, country].filter(Boolean).join(', ');
   $('cam-stamp-city').innerHTML = escapeHtml(cityLine) + ' <span class="flag"></span>';
   var addr = state.gps.address || 'Getting address…';
   if (a.postcode && addr.indexOf(a.postcode) === -1) addr += ', ' + a.postcode;
@@ -2447,7 +2463,7 @@ function stampGps(file){
     var city = a.city || a.town || a.village || a.suburb || a.county || '';
     var stateName = a.state || '';
     var country = a.country || 'India';
-    var cityLine = [city, stateName, country].filter(Boolean).join(', ') || '—';
+    var cityLine = state.gps._headLine || [city, stateName, country].filter(Boolean).join(', ') || '—';
     var addrText = state.gps.address || '';
     if (a.postcode && addrText.indexOf(a.postcode) === -1) addrText += ', ' + a.postcode;
 
