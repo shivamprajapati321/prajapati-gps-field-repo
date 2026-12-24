@@ -1195,8 +1195,11 @@ function setGpsFromPosition(pos){
   // Manual mode me pata anchor se aata hai (applyManualGps), isliye
   // yahan asli jagah ka address mat mangwao — warna wo anchor wale ko
   // mita dega. Coordinates ko haath nahi lagaya ja raha.
-  if (!isManualMode() && (!state.gps.address || hasMovedSignificantly(pos.coords))){
-    fetchReverseGeocode(pos.coords.latitude, pos.coords.longitude);
+  if (!isManualMode()){
+    state.gps._lockAddress = false;   // asli GPS par wapas
+    if (!state.gps.address || hasMovedSignificantly(pos.coords)){
+      fetchReverseGeocode(pos.coords.latitude, pos.coords.longitude);
+    }
   }
 }
 
@@ -1271,8 +1274,12 @@ function fetchReverseGeocode(lat, lng){
   function take(d){
     d = d || {};
     var a = d.address || {};
-    state.gps.addressObj = a;
-    state.gps.address = buildAddress(a, d.display_name);
+    state.gps.addressObj = a;          // sheher/rajya ki line iske liye chahiye
+    // _lockAddress = admin ne anchor ka pata khud likha hai. Us par
+    // OSM ka pata mat chadhao — OSM Dapodi ko "Pimple Gurav" bolta hai.
+    if (!state.gps._lockAddress){
+      state.gps.address = buildAddress(a, d.display_name);
+    }
     state.gps.city = a.city || a.town || a.village || a.suburb || '';
     state.gps._addrFor = addrKey;
   }
@@ -1331,11 +1338,15 @@ function applyManualGps(){
   // aur pata kisi aur jagah ka. Ab anchor badle to pata bhi badlega.
   var anchorKey = anchorLat.toFixed(5) + ',' + anchorLng.toFixed(5);
   if (state.gps._addrFor !== anchorKey){
-    if (src.anchor_address){
-      state.gps.address = src.anchor_address;   // jo admin ne set kiya
-      state.gps.addressObj = {};
-    }
     state.gps._addrFor = anchorKey;
+    if (src.anchor_address){
+      // Admin ne jo pata set kiya, wahi photo par aayega.
+      state.gps.address = src.anchor_address;
+      state.gps._lockAddress = true;
+    } else {
+      state.gps._lockAddress = false;
+    }
+    // Geocode phir bhi karo — par sirf sheher/rajya/pin ki line ke liye.
     fetchReverseGeocode(anchorLat, anchorLng);
   }
   return true;
