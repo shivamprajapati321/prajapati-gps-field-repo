@@ -624,7 +624,13 @@ body {
     <div class="preview-header">
       <h2>Preview</h2>
       <div style="display:flex;gap:10px;align-items:center;">
-        <button class="btn btn-accent" id="fetchMissingBtn" onclick="fetchMissingFromSurepass()" style="display:none;background:#26d0ce;color:#0B1957;font-weight:700;">🔍 Fetch Missing Owners</button>
+        <span id="serverStatus" title="Owner/contact lookup server"
+              style="display:none;align-items:center;gap:6px;font-size:12px;font-weight:700;
+                     padding:6px 11px;border-radius:999px;border:1px solid transparent;white-space:nowrap;">
+          <span id="serverDot" style="width:8px;height:8px;border-radius:50%;display:inline-block;"></span>
+          <span id="serverText">Server</span>
+        </span>
+        <button class="btn btn-accent" id="fetchMissingBtn" onclick="fetchMissingOwners()" style="display:none;background:#26d0ce;color:#0B1957;font-weight:700;">🔍 Fetch Missing Owners</button>
         <button class="btn" id="getOwnersBtn" onclick="getAllVehicleOwners()" disabled style="display:none;background:#26d0ce;color:#0B1957;font-weight:700;">🔍 Get Vehicle Owners</button>
         <button class="btn" id="excelBtn" onclick="generateExcel()" disabled style="background:#16a34a;color:#fff;font-weight:700;">📊 Excel Report</button>
         <button class="btn btn-accent" id="generateBtn" onclick="generatePPT()" disabled>📥 Generate PPT</button>
@@ -981,7 +987,7 @@ function canSeeContact() {
   return !['client', 'guest'].includes(state.userRole);
 }
 
-function canFetchSurepass() {
+function canFetchOwnerData() {
   // Any logged-in team member (with PPT access) can fetch owner/contact data.
   // Only external client and guest are blocked (cost + privacy control).
   return !['client', 'guest'].includes(state.userRole);
@@ -1619,10 +1625,10 @@ async function loadVehicles() {
     state.vehicles.forEach(v => v.photos.sort((a, b) => (a.photo_number || 0) - (b.photo_number || 0)));
     sortVehiclesBySerial(state.vehicles);
     
-    // ─── ENRICH FROM SUREPASS CACHE (22-May-2026) ───
+    // ─── ENRICH FROM VERIFIED DATABASE (22-May-2026) ───
     // Pull owner_name + contact_number from prajapati_vehicle_lookup
-    // This auto-fills slide details with verified Surepass/manual data
-    await enrichWithSurepassCache(state.vehicles);
+    // This auto-fills slide details with verified lookup / manual data
+    await enrichFromVerifiedDb(state.vehicles);
 
     // ─── LocationIQ: fill MISSING addresses from GPS (optional) ───
     var enrichMode = document.getElementById('locEnrich') ? document.getElementById('locEnrich').value : 'off';
@@ -1729,11 +1735,11 @@ async function enrichAddressesFromLocationIQ(vehicles) {
 }
 
 // ═══════════════════════════════════════════════════════════════
-//  Surepass Cache Enrichment (22-May-2026)
+//  Verified Database Enrichment (22-May-2026)
 //  Reads owner_name + contact_number from prajapati_vehicle_lookup
 //  Falls back to whatever was already in trial_photos
 // ═══════════════════════════════════════════════════════════════
-async function enrichWithSurepassCache(vehicles) {
+async function enrichFromVerifiedDb(vehicles) {
   if (!vehicles || vehicles.length === 0) return;
   
   const plates = vehicles.map(v => v.vehicle_number).filter(Boolean);
@@ -1747,7 +1753,7 @@ async function enrichWithSurepassCache(vehicles) {
     const cache = await api(url);
     
     if (!cache || cache.length === 0) {
-      console.log('[PPT] No Surepass cache hits for', plates.length, 'vehicles');
+      console.log('[PPT] No cache hits for', plates.length, 'vehicles');
       return;
     }
     
@@ -1759,16 +1765,16 @@ async function enrichWithSurepassCache(vehicles) {
     vehicles.forEach(v => {
       const c = map[v.vehicle_number];
       if (c) {
-        // Surepass takes priority over manual entries
+        // Verified Database manual entries se upar hai
         if (c.owner_name) { v.owner_name = c.owner_name; enrichedCount++; }
         if (c.contact_number) { v.contact_number = c.contact_number; }
         if (c.pincode) { v.pincode = c.pincode; }
       }
     });
     
-    console.log('[PPT] Enriched', enrichedCount, 'of', vehicles.length, 'vehicles from Surepass cache');
+    console.log('[PPT] Enriched', enrichedCount, 'of', vehicles.length, 'vehicles from Verified Database');
   } catch (e) {
-    console.warn('[PPT] Surepass cache enrichment failed (non-fatal):', e);
+    console.warn('[PPT] cache enrichment failed (non-fatal):', e);
   }
 }
 
@@ -1801,16 +1807,19 @@ function renderPreview() {
       warningBox.style.display = 'block';
       if (missingCountEl) missingCountEl.textContent = missingCount;
     }
-    if (fetchBtn && canFetchSurepass()) {
+    if (fetchBtn && canFetchOwnerData()) {
       fetchBtn.style.display = 'inline-block';
       fetchBtn.disabled = false;
-      fetchBtn.textContent = '🔍 Fetch ' + missingCount + ' Missing Owners';
+      // Resume ka label mat mitao
+      if (!(OWNER_RESUME.pending && OWNER_RESUME.pending.length && OWNER_RESUME.btnId === 'fetchMissingBtn')) {
+        fetchBtn.textContent = '🔍 Fetch ' + missingCount + ' Missing Owners';
+      }
     } else if (fetchBtn) {
       fetchBtn.style.display = 'none';
     }
     // Update hint for non-admin/DEO
     const hint = document.getElementById('missingHint');
-    if (hint && !canFetchSurepass()) {
+    if (hint && !canFetchOwnerData()) {
       hint.textContent = ' · Contact admin to fetch data';
     }
   } else {
@@ -1824,15 +1833,21 @@ function renderPreview() {
   // Get Vehicle Owners button — show whenever vehicles are loaded and user can fetch
   var getOwnBtn = document.getElementById('getOwnersBtn');
   if (getOwnBtn) {
-    if (totalVehicles > 0 && canFetchSurepass()) {
+    if (totalVehicles > 0 && canFetchOwnerData()) {
       getOwnBtn.style.display = 'inline-block';
       getOwnBtn.disabled = false;
-      getOwnBtn.textContent = '🔍 Get Vehicle Owners (' + totalVehicles + ')';
+      if (!(OWNER_RESUME.pending && OWNER_RESUME.pending.length && OWNER_RESUME.btnId === 'getOwnersBtn')) {
+        getOwnBtn.textContent = '🔍 Get Vehicle Owners (' + totalVehicles + ')';
+      }
     } else {
       getOwnBtn.style.display = 'none';
     }
   }
-  
+
+  paintServerStatus();
+  paintResume();
+  if (!SERVER_STATUS.checkedAt && canFetchOwnerData()) refreshServerStatus(true);
+
   const body = document.getElementById('vehicleListBody');
   body.innerHTML = state.vehicles.map(v => {
     const modeClass = v.mode === 'hood' ? 'hood' : 'back_panel';
@@ -1853,7 +1868,7 @@ function renderPreview() {
 }
 
 // ═══════════════════════════════════════════════════════════════
-//  Fetch Missing from Surepass (Admin/DEO only) - 22-May-2026
+//  Fetch Missing Owners (Admin/DEO only) - 22-May-2026
 //  Calls Edge Function for each vehicle without owner_name
 //  Updates state.vehicles + cache via edge function
 // ═══════════════════════════════════════════════════════════════
@@ -1862,7 +1877,7 @@ function renderPreview() {
 //
 //  Pehle dono buttons har gaadi ke liye ek-ek karke edge function
 //  ko call karte the — 486 gaadi × ~3-10 sec = 30-80 minute. Aur
-//  agar Surepass down ho to bhi poori list chalti rehti thi, har
+//  agar lookup server down ho to bhi poori list chalti rehti thi, har
 //  call ka paisa katta tha aur data kuch nahi milta tha.
 //
 //  Ab teen hisse:
@@ -1873,6 +1888,89 @@ function renderPreview() {
 //    3) PEHRA — 10 lagataar fail = ruk jao. Server ne "API down"
 //       bola = turant ruk jao. Paisa aage nahi jalega.
 // ═══════════════════════════════════════════════════════════════
+
+// ── Server status badge ─────────────────────────────────────────────────
+// Button dabane se PEHLE pata chal jaye ki lookup server chal raha hai
+// ya nahi — warna aadmi 300 gaadi ka button daba kar intezaar karta hai.
+var SERVER_STATUS = { live: null, retryAfter: null, checkedAt: 0 };
+
+async function refreshServerStatus(silent) {
+  try {
+    var rows = await api('/rest/v1/rpc/prajapati_api_status', { method: 'POST', body: {} });
+    var live = (rows || []).some(function (r) { return r.live === true; });
+    var all  = (rows || []).length > 0 && (rows || []).every(function (r) { return r.live === true; });
+    var next = null;
+    (rows || []).forEach(function (r) {
+      if (!r.live && r.retry_after) {
+        var t = new Date(r.retry_after).getTime();
+        if (!next || t < next) next = t;
+      }
+    });
+    SERVER_STATUS = { live: all ? true : (live ? 'partial' : false), retryAfter: next, checkedAt: Date.now() };
+  } catch (e) {
+    SERVER_STATUS = { live: null, retryAfter: null, checkedAt: Date.now() };
+  }
+  paintServerStatus();
+  return SERVER_STATUS;
+}
+
+function paintServerStatus() {
+  var wrap = document.getElementById('serverStatus');
+  var dot  = document.getElementById('serverDot');
+  var txt  = document.getElementById('serverText');
+  if (!wrap || !dot || !txt) return;
+  if (!canFetchOwnerData()) { wrap.style.display = 'none'; return; }
+  wrap.style.display = 'inline-flex';
+
+  var s = SERVER_STATUS.live;
+  if (s === true) {
+    wrap.style.background = '#dcfce7'; wrap.style.borderColor = '#86efac'; wrap.style.color = '#166534';
+    dot.style.background = '#16a34a'; txt.textContent = 'Server · Live';
+  } else if (s === 'partial') {
+    wrap.style.background = '#fef3c7'; wrap.style.borderColor = '#fbbf24'; wrap.style.color = '#78350f';
+    dot.style.background = '#d97706'; txt.textContent = 'Server · Partial';
+  } else if (s === false) {
+    var kab = '';
+    if (SERVER_STATUS.retryAfter) {
+      var mins = Math.max(0, Math.ceil((SERVER_STATUS.retryAfter - Date.now()) / 60000));
+      kab = mins > 0 ? (' · ' + mins + ' min') : ' · abhi';
+    }
+    wrap.style.background = '#fee2e2'; wrap.style.borderColor = '#fca5a5'; wrap.style.color = '#991b1b';
+    dot.style.background = '#dc2626'; txt.textContent = 'Server · Down' + kab;
+  } else {
+    wrap.style.background = '#f1f5f9'; wrap.style.borderColor = '#cbd5e1'; wrap.style.color = '#475569';
+    dot.style.background = '#94a3b8'; txt.textContent = 'Server · ?';
+  }
+}
+
+// Har minute apne aap, aur tab wapas khulne par
+setInterval(function () { if (!document.hidden) refreshServerStatus(true); }, 60000);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshServerStatus(true); });
+
+// ── Resume ──────────────────────────────────────────────────────────────
+// Jahan ruka tha wahin se. Jo ho chuki unpar dobara paisa nahi lagta.
+var OWNER_RESUME = { pending: null, btnId: null, label: null, at: 0 };
+
+function setResume(pending, btnId, label) {
+  OWNER_RESUME = { pending: pending, btnId: btnId, label: label, at: Date.now() };
+  paintResume();
+}
+function clearResume() {
+  OWNER_RESUME = { pending: null, btnId: null, label: null, at: 0 };
+  paintResume();
+}
+function paintResume() {
+  ['fetchMissingBtn', 'getOwnersBtn'].forEach(function (id) {
+    var b = document.getElementById(id);
+    if (!b) return;
+    if (OWNER_RESUME.pending && OWNER_RESUME.pending.length && OWNER_RESUME.btnId === id) {
+      b.textContent = '▶️ Resume — ' + OWNER_RESUME.pending.length + ' baaki';
+      b.style.background = '#f59e0b'; b.style.color = '#1f2937';
+    } else if (OWNER_RESUME.btnId !== id) {
+      b.style.background = '#26d0ce'; b.style.color = '#0B1957';
+    }
+  });
+}
 
 var OWNER_FETCH = {
   CONCURRENCY: 5,        // ek saath kitni call
@@ -1929,8 +2027,10 @@ async function ownerCacheSweep(list) {
 async function ownerPaidFetch(need, onProgress) {
   var res = {
     fetched: 0, notFound: 0, serverFail: 0,
-    stopped: false, stopReason: '', done: 0, total: need.length
+    stopped: false, stopReason: '', done: 0, total: need.length,
+    untouched: []   // ruk gaye to inpar paisa laga hi nahi — Resume inhi ka
   };
+  var blockedBack = [];  // 503 me uthayi to gayi par charge nahi hui
   var consecutiveFails = 0;
   var abort = false;
   var next = 0;
@@ -1954,8 +2054,9 @@ async function ownerPaidFetch(need, onProgress) {
         // Server khud keh raha hai "API down" (circuit breaker) → turant ruko
         if (r.status === 503 || (data && data.api_down)) {
           abort = true; res.stopped = true;
+          blockedBack.push(v);   // ispar paisa nahi laga → Resume me wapas aaye
           res.stopReason = (data && data.error) ||
-            'Surepass API abhi live nahi hai. Thodi der baad try karo.';
+            'Server abhi live nahi hai. Thodi der baad try karo.';
           return;
         }
 
@@ -1997,14 +2098,42 @@ async function ownerPaidFetch(need, onProgress) {
   var pool = [];
   for (var i = 0; i < Math.min(OWNER_FETCH.CONCURRENCY, need.length); i++) pool.push(worker());
   await Promise.all(pool);
+  // `next` claim-pointer hai: iske aage wali kabhi uthayi hi nahi gayi.
+  // Jo 503 me block hui wo bhi charge nahi hui — unhe aage rakho.
+  res.untouched = blockedBack.concat(need.slice(Math.min(next, need.length)));
   return res;
 }
 
 // Dono buttons ka saanjha engine
 async function runOwnerFetch(list, btnId, defaultLabel) {
   var btn = document.getElementById(btnId);
-  var orig = btn ? btn.textContent : defaultLabel;
+  var orig = defaultLabel;
+
+  // Resume: pichhli baar yahin ruke the to sirf bachi hui gaadiyan chalao
+  var resuming = !!(OWNER_RESUME.pending && OWNER_RESUME.pending.length && OWNER_RESUME.btnId === btnId);
+  if (resuming) list = OWNER_RESUME.pending;
+
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Database check...'; }
+
+  // Server down hai to pehle hi batao — 300 gaadi ka intezaar bachega
+  var st = await refreshServerStatus();
+  if (st.live === false) {
+    var mins = st.retryAfter ? Math.max(0, Math.ceil((st.retryAfter - Date.now()) / 60000)) : null;
+    var goOn = confirm(
+      '🔴 Server abhi down hai.\n\n' +
+      'Database se jo mil sakta hai wo bhar denge (muft).\n' +
+      'Naya fetch abhi fail hoga — ' + OWNER_FETCH.STOP_AFTER_FAILS +
+      ' koshish ke baad apne aap ruk jayega.\n' +
+      (mins !== null ? ('\nDobara koshish ~' + mins + ' minute me hogi.\n') : '') +
+      '\nPhir bhi chalayein?'
+    );
+    if (!goOn) {
+      if (btn) { btn.disabled = false; }
+      paintResume();
+      if (btn && !resuming) btn.textContent = orig;
+      return;
+    }
+  }
 
   // ── 1. Muft cache sweep (confirm se PEHLE, taaki cost sach bole)
   var sweep = await ownerCacheSweep(list);
@@ -2014,6 +2143,7 @@ async function runOwnerFetch(list, btnId, defaultLabel) {
   var dead = Object.keys(sweep.deadPlates).length;
 
   if (need.length === 0) {
+    clearResume();
     if (btn) { btn.disabled = false; btn.textContent = orig || defaultLabel; }
     renderPreview();
     showToast('✅ Database se ' + sweep.filled + ' bhar diye — ₹0 kharch' +
@@ -2023,6 +2153,7 @@ async function runOwnerFetch(list, btnId, defaultLabel) {
 
   // ── 2. Ab asli cost poochho (sirf bache hue ka)
   var lines = [
+    resuming ? ('▶️ RESUME — ' + list.length + ' gaadi baaki thi.') : '',
     'Database se ' + sweep.filled + ' already mil gaye — MUFT.',
     dead ? (dead + ' gaadi RTO me hai hi nahi — unhe chhod diya (dobara paisa nahi).') : '',
     '',
@@ -2035,7 +2166,9 @@ async function runOwnerFetch(list, btnId, defaultLabel) {
   ].filter(Boolean).join('\n');
 
   if (!confirm(lines)) {
-    if (btn) { btn.disabled = false; btn.textContent = orig || defaultLabel; }
+    if (btn) { btn.disabled = false; }
+    paintResume();
+    if (!resuming && btn) btn.textContent = orig || defaultLabel;
     return;
   }
 
@@ -2047,15 +2180,22 @@ async function runOwnerFetch(list, btnId, defaultLabel) {
   });
 
   renderPreview();
-  if (btn) { btn.disabled = false; btn.textContent = orig || defaultLabel; }
+  if (btn) btn.disabled = false;
+  refreshServerStatus(true);
 
   if (res.stopped) {
+    // Jo chhui hi nahi gayi — unhe yaad rakho taaki Resume unhi se shuru ho
+    setResume(res.untouched, btnId, defaultLabel);
     alert('⛔ ROK DIYA\n\n' + res.stopReason +
           '\n\nAb tak: ' + res.fetched + ' mile · ' + res.done + '/' + res.total + ' try hue' +
-          '\nBaaki ' + (res.total - res.done) + ' par paisa NAHI laga.');
-    showToast('⛔ Server error — ruk gaya. ' + res.fetched + ' mile.', 'error');
+          '\nBaaki ' + res.untouched.length + ' par paisa NAHI laga.' +
+          '\n\nServer wapas aane par "▶️ Resume" dabaiye — wahin se chalu hoga.');
+    showToast('⛔ Server down — ruk gaya. Resume ready: ' + res.untouched.length, 'error');
     return;
   }
+
+  clearResume();
+  if (btn) btn.textContent = orig || defaultLabel;
 
   var parts = ['✅ ' + res.fetched + ' naye mile'];
   if (sweep.filled) parts.push(sweep.filled + ' database se (muft)');
@@ -2064,8 +2204,8 @@ async function runOwnerFetch(list, btnId, defaultLabel) {
   showToast(parts.join(' · '), res.fetched > 0 ? '' : 'error');
 }
 
-async function fetchMissingFromSurepass() {
-  if (!canFetchSurepass()) { showToast('Aap data fetch nahi kar sakte', 'error'); return; }
+async function fetchMissingOwners() {
+  if (!canFetchOwnerData()) { showToast('Aap data fetch nahi kar sakte', 'error'); return; }
   var missing = state.vehicles.filter(function(v){ return !v.owner_name; });
   if (missing.length === 0) { showToast('Saare vehicles ka data already hai!', ''); return; }
   await runOwnerFetch(missing, 'fetchMissingBtn', '🔍 Fetch Missing Owners');
@@ -2075,7 +2215,7 @@ async function fetchMissingFromSurepass() {
 //  Get Vehicle Owners — saari loaded gaadiyon ka owner + contact
 // ═══════════════════════════════════════════════════════════════
 async function getAllVehicleOwners() {
-  if (!canFetchSurepass()) { showToast('Aap data fetch nahi kar sakte', 'error'); return; }
+  if (!canFetchOwnerData()) { showToast('Aap data fetch nahi kar sakte', 'error'); return; }
   if (!state.vehicles || state.vehicles.length === 0) { showToast('Pehle campaign select karo', 'error'); return; }
 
   var seen = {}, list = [];
