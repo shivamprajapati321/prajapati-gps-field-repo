@@ -2077,19 +2077,25 @@ async function ownerPaidFetch(need, want, onProgress) {
         if (data && data.contact_number && !v.contact_number) v.contact_number = data.contact_number;
         if (data && data.pincode && !v.pincode) v.pincode = data.pincode;
 
-        if (data && data.success && ownerHasWanted(v, want)) {
+        // Faisla SIRF `success` se mat lo. want='name' par server
+        // success:true de sakta hai kyunki contact cache me tha — jabki
+        // naam wali call fail hui thi. Us soorat me counter reset ho jaata
+        // aur API down hote hue bhi poori list chal kar paisa jala deti.
+        // Isliye hamesha USI endpoint ka error dekho jo maanga gaya hai.
+        var relErr = (want === 'name')    ? (data && data.rc_v2_error)
+                   : (want === 'contact') ? (data && data.mobile_error)
+                   : ((data && data.rc_v2_error) || (data && data.mobile_error));
+        var relMsg = String(relErr || (data && data.error) || '').toLowerCase();
+
+        if (ownerHasWanted(v, want)) {
           res.fetched++;
           consecutiveFails = 0;              // chal raha hai → counter reset
-        } else if (data && data.success) {
-          res.notFound++;                    // API zinda, is gaadi ka data nahi
-          consecutiveFails = 0;
+        } else if (relMsg.indexOf('verification failed') > -1) {
+          res.notFound++; consecutiveFails = 0;   // asli jawab, API theek hai
+        } else if (relMsg || !data || !data.success) {
+          res.serverFail++; consecutiveFails++;   // API ki dikkat
         } else {
-          var msg = String((data && (data.rc_v2_error || data.mobile_error || data.error)) || '').toLowerCase();
-          if (msg.indexOf('verification failed') > -1) {
-            res.notFound++; consecutiveFails = 0;   // asli jawab, API theek hai
-          } else {
-            res.serverFail++; consecutiveFails++;
-          }
+          res.notFound++; consecutiveFails = 0;   // koi error nahi, data bhi nahi
         }
       } catch (e) {
         console.warn('[OwnerFetch] fail', v.vehicle_number, e);
