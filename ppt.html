@@ -1857,139 +1857,235 @@ function renderPreview() {
 //  Calls Edge Function for each vehicle without owner_name
 //  Updates state.vehicles + cache via edge function
 // ═══════════════════════════════════════════════════════════════
-async function fetchMissingFromSurepass() {
-  if (!canFetchSurepass()) {
-    showToast('Aap data fetch nahi kar sakte', 'error');
-    return;
-  }
-  
-  const missing = state.vehicles.filter(v => !v.owner_name);
-  if (missing.length === 0) {
-    showToast('Saare vehicles ka data already hai!', '');
-    return;
-  }
-  
-  // Confirm before spending API credits
-  const confirmed = confirm(
-    missing.length + ' vehicles ka owner data fetch karna hai?\n\n' +
-    'Cost estimate: ' + missing.length + ' × ~₹3 = ~₹' + (missing.length * 3) + '\n\n' +
-    'Yeh sirf ek baar charge hoga, baad mein Verified Database se free milega.'
-  );
-  if (!confirmed) return;
-  
-  const btn = document.getElementById('fetchMissingBtn');
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = '⏳ Starting...';
-  }
-  
-  let success = 0;
-  let failed = 0;
-  let inFlight = 0;
-  
-  for (let i = 0; i < missing.length; i++) {
-    const v = missing[i];
-    if (btn) btn.textContent = '⏳ ' + (i + 1) + '/' + missing.length + ' · ' + v.vehicle_number;
-    
+// ═══════════════════════════════════════════════════════════════
+//  OWNER FETCH ENGINE  (25-Dec-2026)
+//
+//  Pehle dono buttons har gaadi ke liye ek-ek karke edge function
+//  ko call karte the — 486 gaadi × ~3-10 sec = 30-80 minute. Aur
+//  agar Surepass down ho to bhi poori list chalti rehti thi, har
+//  call ka paisa katta tha aur data kuch nahi milta tha.
+//
+//  Ab teen hisse:
+//    1) CACHE SWEEP — ek hi query me Verified Database se jo mil
+//       jaye wo bhar do. Yeh MUFT hai aur sabse bada hissa hai.
+//    2) PAID FETCH — bache hue ke liye, 5 ek saath (sequential se
+//       ~5 guna tez).
+//    3) PEHRA — 10 lagataar fail = ruk jao. Server ne "API down"
+//       bola = turant ruk jao. Paisa aage nahi jalega.
+// ═══════════════════════════════════════════════════════════════
+
+var OWNER_FETCH = {
+  CONCURRENCY: 5,        // ek saath kitni call
+  STOP_AFTER_FAILS: 10,  // itni LAGATAAR fail ke baad ruk jao
+  CHUNK: 150             // cache sweep me ek query me kitni plate
+};
+
+// Kya is gaadi ka cached row batata hai ki RTO me hai hi nahi?
+// Aisi gaadi par dobara paisa lagana bekaar hai — jawab wahi aayega.
+function ownerPermanentlyMissing(row) {
+  if (!row) return false;
+  if (row.owner_name || row.contact_number) return false;
+  var e = String((row.rc_v2_error || '') + ' ' + (row.mobile_error || '')).toLowerCase();
+  return e.indexOf('verification failed') > -1;
+}
+
+// 1) Verified Database se bulk bharo — MUFT, ek query me 150
+async function ownerCacheSweep(list) {
+  var out = { filled: 0, deadPlates: {}, stillNeed: [] };
+  var plates = list.map(function(v){ return (v.vehicle_number||'').toUpperCase().trim(); });
+  var rows = {};
+
+  for (var i = 0; i < plates.length; i += OWNER_FETCH.CHUNK) {
+    var chunk = plates.slice(i, i + OWNER_FETCH.CHUNK);
+    var inList = chunk.map(function(p){ return '"' + p + '"'; }).join(',');
     try {
-      const res = await fetch(CONFIG.edgeFunctionUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + CONFIG.supabaseKey,
-          'apikey': CONFIG.supabaseKey
-        },
-        body: JSON.stringify({ vehicle_number: v.vehicle_number })
-      });
-      
-      const data = await res.json();
-      
-      if (data && data.success) {
-        // Update state immediately
-        if (data.owner_name) v.owner_name = data.owner_name;
-        if (data.contact_number) v.contact_number = data.contact_number;
-        if (data.pincode) v.pincode = data.pincode;
-        
-        if (data.owner_name || data.contact_number) {
-          success++;
-        } else {
-          failed++;  // Partial success but no usable data
-        }
-      } else {
-        failed++;
-      }
+      var got = await api('/rest/v1/prajapati_vehicle_lookup?vehicle_number=in.(' + inList + ')' +
+                          '&select=vehicle_number,owner_name,contact_number,pincode,rc_v2_error,mobile_error');
+      (got || []).forEach(function(r){ rows[r.vehicle_number] = r; });
     } catch (e) {
-      console.warn('[Surepass] Failed for', v.vehicle_number, e);
-      failed++;
-    }
-    
-    // Update UI every 3 vehicles for live feedback
-    if ((i + 1) % 3 === 0 || i === missing.length - 1) {
-      renderPreview();
+      console.warn('[OwnerFetch] cache sweep chunk fail', e);
     }
   }
-  
-  // Final re-render
+
+  list.forEach(function(v){
+    var plate = (v.vehicle_number||'').toUpperCase().trim();
+    var r = rows[plate];
+    if (r && (r.owner_name || r.contact_number)) {
+      if (r.owner_name && !v.owner_name) v.owner_name = r.owner_name;
+      if (r.contact_number && !v.contact_number) v.contact_number = r.contact_number;
+      if (r.pincode && !v.pincode) v.pincode = r.pincode;
+      out.filled++;
+      if (!v.owner_name && !v.contact_number) out.stillNeed.push(v);
+      return;
+    }
+    if (ownerPermanentlyMissing(r)) { out.deadPlates[plate] = true; return; }  // RTO me nahi — chhod do
+    out.stillNeed.push(v);
+  });
+
+  return out;
+}
+
+// 2+3) Paid fetch, 5 ek saath, pehre ke saath
+async function ownerPaidFetch(need, onProgress) {
+  var res = {
+    fetched: 0, notFound: 0, serverFail: 0,
+    stopped: false, stopReason: '', done: 0, total: need.length
+  };
+  var consecutiveFails = 0;
+  var abort = false;
+  var next = 0;
+
+  async function worker() {
+    while (!abort) {
+      var idx = next++;
+      if (idx >= need.length) return;
+      var v = need[idx];
+
+      try {
+        var r = await fetch(CONFIG.edgeFunctionUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json',
+                     'Authorization': 'Bearer ' + CONFIG.supabaseKey,
+                     'apikey': CONFIG.supabaseKey },
+          body: JSON.stringify({ vehicle_number: v.vehicle_number })
+        });
+        var data = await r.json().catch(function(){ return null; });
+
+        // Server khud keh raha hai "API down" (circuit breaker) → turant ruko
+        if (r.status === 503 || (data && data.api_down)) {
+          abort = true; res.stopped = true;
+          res.stopReason = (data && data.error) ||
+            'Surepass API abhi live nahi hai. Thodi der baad try karo.';
+          return;
+        }
+
+        if (data && data.success && (data.owner_name || data.contact_number)) {
+          if (data.owner_name && !v.owner_name) v.owner_name = data.owner_name;
+          if (data.contact_number && !v.contact_number) v.contact_number = data.contact_number;
+          if (data.pincode && !v.pincode) v.pincode = data.pincode;
+          res.fetched++;
+          consecutiveFails = 0;              // chal raha hai → counter reset
+        } else if (data && data.success) {
+          // API ne jawab diya par is gaadi ka data nahi — API zinda hai
+          res.notFound++;
+          consecutiveFails = 0;
+        } else {
+          var msg = String((data && (data.rc_v2_error || data.mobile_error || data.error)) || '').toLowerCase();
+          if (msg.indexOf('verification failed') > -1) {
+            res.notFound++; consecutiveFails = 0;   // asli jawab, server theek hai
+          } else {
+            res.serverFail++; consecutiveFails++;
+          }
+        }
+      } catch (e) {
+        console.warn('[OwnerFetch] fail', v.vehicle_number, e);
+        res.serverFail++; consecutiveFails++;
+      }
+
+      res.done++;
+      if (onProgress) onProgress(res);
+
+      if (consecutiveFails >= OWNER_FETCH.STOP_AFTER_FAILS) {
+        abort = true; res.stopped = true;
+        res.stopReason = 'Server error — lagataar ' + consecutiveFails +
+          ' fetch fail hui. Rok diya taaki paisa waste na ho. Thodi der baad try karo.';
+        return;
+      }
+    }
+  }
+
+  var pool = [];
+  for (var i = 0; i < Math.min(OWNER_FETCH.CONCURRENCY, need.length); i++) pool.push(worker());
+  await Promise.all(pool);
+  return res;
+}
+
+// Dono buttons ka saanjha engine
+async function runOwnerFetch(list, btnId, defaultLabel) {
+  var btn = document.getElementById(btnId);
+  var orig = btn ? btn.textContent : defaultLabel;
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Database check...'; }
+
+  // ── 1. Muft cache sweep (confirm se PEHLE, taaki cost sach bole)
+  var sweep = await ownerCacheSweep(list);
   renderPreview();
-  
-  showToast(
-    '✅ Done! Fetched: ' + success + ' · Failed: ' + failed,
-    success > 0 ? '' : 'error'
-  );
+
+  var need = sweep.stillNeed;
+  var dead = Object.keys(sweep.deadPlates).length;
+
+  if (need.length === 0) {
+    if (btn) { btn.disabled = false; btn.textContent = orig || defaultLabel; }
+    renderPreview();
+    showToast('✅ Database se ' + sweep.filled + ' bhar diye — ₹0 kharch' +
+              (dead ? ' · ' + dead + ' RTO me nahi mile' : ''), '');
+    return;
+  }
+
+  // ── 2. Ab asli cost poochho (sirf bache hue ka)
+  var lines = [
+    'Database se ' + sweep.filled + ' already mil gaye — MUFT.',
+    dead ? (dead + ' gaadi RTO me hai hi nahi — unhe chhod diya (dobara paisa nahi).') : '',
+    '',
+    'Ab sirf ' + need.length + ' ka fetch karna hai.',
+    'Cost: ~' + need.length + ' × ₹3 = ~₹' + (need.length * 3),
+    '',
+    'Fail hone par ' + OWNER_FETCH.STOP_AFTER_FAILS + ' ke baad apne aap ruk jayega.',
+    '',
+    'Proceed?'
+  ].filter(Boolean).join('\n');
+
+  if (!confirm(lines)) {
+    if (btn) { btn.disabled = false; btn.textContent = orig || defaultLabel; }
+    return;
+  }
+
+  // ── 3. Paid fetch
+  var lastRender = 0;
+  var res = await ownerPaidFetch(need, function(p){
+    if (btn) btn.textContent = '⏳ ' + p.done + '/' + p.total + ' · ✓' + p.fetched;
+    if (p.done - lastRender >= 5) { lastRender = p.done; renderPreview(); }
+  });
+
+  renderPreview();
+  if (btn) { btn.disabled = false; btn.textContent = orig || defaultLabel; }
+
+  if (res.stopped) {
+    alert('⛔ ROK DIYA\n\n' + res.stopReason +
+          '\n\nAb tak: ' + res.fetched + ' mile · ' + res.done + '/' + res.total + ' try hue' +
+          '\nBaaki ' + (res.total - res.done) + ' par paisa NAHI laga.');
+    showToast('⛔ Server error — ruk gaya. ' + res.fetched + ' mile.', 'error');
+    return;
+  }
+
+  var parts = ['✅ ' + res.fetched + ' naye mile'];
+  if (sweep.filled) parts.push(sweep.filled + ' database se (muft)');
+  if (res.notFound)  parts.push(res.notFound + ' RTO me nahi');
+  if (res.serverFail) parts.push(res.serverFail + ' fail');
+  showToast(parts.join(' · '), res.fetched > 0 ? '' : 'error');
+}
+
+async function fetchMissingFromSurepass() {
+  if (!canFetchSurepass()) { showToast('Aap data fetch nahi kar sakte', 'error'); return; }
+  var missing = state.vehicles.filter(function(v){ return !v.owner_name; });
+  if (missing.length === 0) { showToast('Saare vehicles ka data already hai!', ''); return; }
+  await runOwnerFetch(missing, 'fetchMissingBtn', '🔍 Fetch Missing Owners');
 }
 
 // ═══════════════════════════════════════════════════════════════
-//  Get Vehicle Owners — fetch owner+contact for ALL loaded vehicles
-//  (not just missing). Cached results are free; fresh ones cost ~₹3.
+//  Get Vehicle Owners — saari loaded gaadiyon ka owner + contact
 // ═══════════════════════════════════════════════════════════════
 async function getAllVehicleOwners() {
   if (!canFetchSurepass()) { showToast('Aap data fetch nahi kar sakte', 'error'); return; }
   if (!state.vehicles || state.vehicles.length === 0) { showToast('Pehle campaign select karo', 'error'); return; }
 
-  // Unique plates from loaded vehicles
-  var seen = {};
-  var list = [];
+  var seen = {}, list = [];
   state.vehicles.forEach(function(v){
     var plate = (v.vehicle_number || '').toUpperCase().trim();
     if (plate.length >= 6 && !seen[plate]) { seen[plate] = true; list.push(v); }
   });
   if (list.length === 0) { showToast('Koi valid vehicle number nahi', 'error'); return; }
 
-  var confirmed = confirm(
-    list.length + ' vehicles ke owner + contact fetch karne hain?\n\n' +
-    'Cached (pehle fetch kiye) FREE milenge.\n' +
-    'Naye fetch ~₹3 each. Verified Database mein cache ho jayega.\n\n' +
-    'Proceed?'
-  );
-  if (!confirmed) return;
-
-  var btn = document.getElementById('getOwnersBtn');
-  var orig = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; }
-
-  var success = 0, failed = 0;
-  for (var i = 0; i < list.length; i++) {
-    var v = list[i];
-    if (btn) btn.textContent = '⏳ ' + (i + 1) + '/' + list.length + ' · ' + v.vehicle_number;
-    try {
-      var res = await fetch(CONFIG.edgeFunctionUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + CONFIG.supabaseKey, 'apikey': CONFIG.supabaseKey },
-        body: JSON.stringify({ vehicle_number: v.vehicle_number })
-      });
-      var data = await res.json();
-      if (data && data.success) {
-        if (data.owner_name) v.owner_name = data.owner_name;
-        if (data.contact_number) v.contact_number = data.contact_number;
-        if (data.pincode) v.pincode = data.pincode;
-        if (data.owner_name || data.contact_number) success++; else failed++;
-      } else { failed++; }
-    } catch (e) { console.warn('[Surepass] Failed for', v.vehicle_number, e); failed++; }
-    if ((i + 1) % 3 === 0 || i === list.length - 1) renderPreview();
-  }
-  renderPreview();
-  if (btn) { btn.disabled = false; btn.textContent = orig || '🔍 Get Vehicle Owners'; }
-  showToast('✅ Done! Fetched: ' + success + ' · Failed: ' + failed, success > 0 ? '' : 'error');
+  await runOwnerFetch(list, 'getOwnersBtn', '🔍 Get Vehicle Owners');
 }
 // ⚡ OPTIMIZED: Fetch + compress image (1920px max) for faster PPT
 // ══════════════════════════════════════════════════════════════
