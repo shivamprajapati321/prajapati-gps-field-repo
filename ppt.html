@@ -639,8 +639,8 @@ body {
     </div>
     
     <div id="missingWarning" style="display:none;background:#fef3c7;border:1px solid #fbbf24;border-radius:8px;padding:12px 16px;margin-bottom:14px;font-size:13px;color:#78350f;">
-      ⚠️ <b id="missingCount">0</b> vehicles ka Owner/Contact data missing hai. PPT pe blank dikhega.
-      <span id="missingHint" style="color:#92400e;font-weight:600;"> · Click "Fetch Missing Owners" to auto-fill</span>
+      ⚠️ <span id="missingBreak">—</span>
+      <span id="missingHint" style="color:#92400e;font-weight:600;"></span>
     </div>
     
     <div class="preview-stats">
@@ -661,8 +661,16 @@ body {
         <div class="value" id="statBackPanel">0</div>
       </div>
       <div class="stat-card">
-        <div class="label">Owner Data</div>
-        <div class="value" id="statEnriched" style="color:#10b981;">0</div>
+        <div class="label">👤 Name</div>
+        <div class="value" id="statName">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">📞 Contact</div>
+        <div class="value" id="statContact">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">✅ Both</div>
+        <div class="value" id="statBoth">0</div>
       </div>
     </div>
 
@@ -1785,30 +1793,48 @@ function renderPreview() {
   const totalPhotos = state.vehicles.reduce((s, v) => s + v.photos.length, 0);
   const hoodCount = state.vehicles.filter(v => v.mode === 'hood').length;
   const backPanelCount = state.vehicles.filter(v => v.mode === 'back_panel').length;
-  const enrichedCount = state.vehicles.filter(v => v.owner_name).length;
-  const missingCount = totalVehicles - enrichedCount;
+  // Naam aur contact alag-alag gino — teeno button isi hisaab se chalte hain
+  const nameCount    = state.vehicles.filter(v => v.owner_name).length;
+  const contactCount = state.vehicles.filter(v => v.contact_number).length;
+  const bothCount    = state.vehicles.filter(v => v.owner_name && v.contact_number).length;
+  const noName    = totalVehicles - nameCount;
+  const noContact = totalVehicles - contactCount;
+  const missingCount = totalVehicles - bothCount;   // kisi na kisi cheez ki kami
   
   document.getElementById('statVehicles').textContent = totalVehicles;
   document.getElementById('statPhotos').textContent = totalPhotos;
   document.getElementById('statHood').textContent = hoodCount;
   document.getElementById('statBackPanel').textContent = backPanelCount;
-  const enrichedEl = document.getElementById('statEnriched');
-  if (enrichedEl) {
-    enrichedEl.textContent = enrichedCount + '/' + totalVehicles;
-    enrichedEl.style.color = enrichedCount === totalVehicles ? '#10b981' : (enrichedCount > 0 ? '#f59e0b' : '#ef4444');
+  // Teeno stat card — poora hone par hara, aadha par amber, zero par laal
+  function paintStat(id, got) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = got + '/' + totalVehicles;
+    el.style.color = (totalVehicles > 0 && got === totalVehicles) ? '#10b981'
+                   : (got > 0 ? '#f59e0b' : '#ef4444');
   }
-  
+  paintStat('statName', nameCount);
+  paintStat('statContact', contactCount);
+  paintStat('statBoth', bothCount);
+
   // ─── Teen fetch buttons: Name / Contact / Both ───────────────────────────
   const warningBox = document.getElementById('missingWarning');
-  const missingCountEl = document.getElementById('missingCount');
+  const breakEl = document.getElementById('missingBreak');
 
   if (missingCount > 0 && totalVehicles > 0) {
-    if (warningBox) {
-      warningBox.style.display = 'block';
-      if (missingCountEl) missingCountEl.textContent = missingCount;
+    if (warningBox) warningBox.style.display = 'block';
+    if (breakEl) {
+      var bits = [];
+      if (noName)    bits.push('<b>' + noName + '</b> ka naam nahi');
+      if (noContact) bits.push('<b>' + noContact + '</b> ka contact nahi');
+      breakEl.innerHTML = bits.join(' · ') + ' — PPT pe blank dikhega.';
     }
     const hint = document.getElementById('missingHint');
-    if (hint && !canFetchOwnerData()) hint.textContent = ' · Contact admin to fetch data';
+    if (hint) {
+      hint.textContent = canFetchOwnerData()
+        ? ' · Upar 👤 Name / 📞 Contact / 🔍 Both se bharo'
+        : ' · Admin se bharwaiye';
+    }
   } else if (warningBox) {
     warningBox.style.display = 'none';
   }
@@ -2642,7 +2668,9 @@ async function generateExcel() {
     const totalPhotos = state.vehicles.reduce((s, v) => s + (v.photos ? v.photos.length : 0), 0);
     const hood = state.vehicles.filter(v => v.mode === 'hood').length;
     const back = state.vehicles.filter(v => v.mode === 'back_panel').length;
-    const withOwner = state.vehicles.filter(v => v.owner_name).length;
+    const withOwner   = state.vehicles.filter(v => v.owner_name).length;
+    const withContact = state.vehicles.filter(v => v.contact_number).length;
+    const withBoth    = state.vehicles.filter(v => v.owner_name && v.contact_number).length;
     const summary = [
       ['Campaign', campaignName],
       ['Report Date', today],
@@ -2650,7 +2678,9 @@ async function generateExcel() {
       ['Total Photos', totalPhotos],
       ['Auto Hood Vehicles', hood],
       ['Back Panel Vehicles', back],
-      ['With Owner Data', withOwner + ' / ' + totalVehicles],
+      ['With Name', withOwner + ' / ' + totalVehicles],
+      ['With Contact', withContact + ' / ' + totalVehicles],
+      ['With Both', withBoth + ' / ' + totalVehicles],
       [],
       ['Generated by', 'Prajapati Advertising · www.prajapatiadvertising.com']
     ];
