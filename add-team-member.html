@@ -362,9 +362,27 @@ async function checkAccess() {
   return members[0];
 }
 
+// Sirf Owner hi naya Owner/Admin bana sakta hai.
+// Warna jisko "Add Team Member" diya hai wo apne liye ek naya Owner account
+// bana kar Payments / Outstanding / HR / Access Manager — sab khol leta,
+// yaani baaki saare access limits bekaar ho jaate.
+function lockExecutiveRoles(user) {
+  var role = String((user && user.role) || '').toLowerCase();
+  if (role === 'owner') return;                 // malik ko poora haq
+  var sel = document.getElementById('memberRole');
+  if (!sel) return;
+  Array.prototype.slice.call(sel.querySelectorAll('option')).forEach(function (o) {
+    if (o.value === 'owner' || o.value === 'admin') o.remove();
+  });
+  Array.prototype.slice.call(sel.querySelectorAll('optgroup')).forEach(function (g) {
+    if (!g.querySelector('option')) g.remove();  // khali group hata do
+  });
+}
+
 async function loadData() {
   state.user = await checkAccess();
   if (!state.user) return;
+  lockExecutiveRoles(state.user);
   
   document.getElementById('todayDate').textContent = new Date().toLocaleDateString('en-IN', {
     weekday: 'long', day: '2-digit', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata'
@@ -527,6 +545,14 @@ async function addMember(thenOpenAccess) {
   
   const statusArea = document.getElementById('statusArea');
   statusArea.innerHTML = '';
+
+  // Dropdown se option hatana kaafi nahi — koi value badal kar bhej sakta hai
+  var myRole = String((state.user && state.user.role) || '').toLowerCase();
+  if ((role === 'owner' || role === 'admin') && myRole !== 'owner') {
+    statusArea.innerHTML = '<div class="callout error"><span>\u26d4</span><div>'
+      + 'Owner ya Admin sirf Owner hi bana sakta hai. Shivam se boliye.</div></div>';
+    return;
+  }
   
   if (!name) {
     statusArea.innerHTML = '<div class="callout error"><span>⚠️</span><div>Name is required</div></div>';
