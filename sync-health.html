@@ -143,8 +143,13 @@ function load(){
       targetOf[a.member_phone] = (targetOf[a.member_phone] || 0) + (a.quantity || 0);
     });
 
-    // Member+mode ki har row; target member par hai, mode par nahi —
-    // isliye target sirf us member ki pehli row par dikhate hain.
+    // Target member par hai, mode par nahi. Aniket jaise log do mode me
+    // kaam karte hain, to kami unke DONO mode ke jod se nikalni chahiye —
+    // warna ek row par jhooti kami dikhti hai.
+    var doneByMember = {};
+    health.forEach(function(r){
+      doneByMember[r.member_phone] = (doneByMember[r.member_phone] || 0) + (r.gaadi || 0);
+    });
     health.sort(function(a,b){
       var ka = (a.capture_jaldi_ruka?2:0) + (a.lag_zyada?1:0);
       var kb = (b.capture_jaldi_ruka?2:0) + (b.lag_zyada?1:0);
@@ -169,7 +174,7 @@ function load(){
           totTarget += tgt;
         }
       }
-      if (tgt != null) kami = tgt - (r.gaadi || 0);
+      if (tgt != null) kami = tgt - (doneByMember[r.member_phone] || 0);
 
       var flags = [];
       if (r.capture_jaldi_ruka) flags.push('<span class="chip red">capture ruka</span>');
@@ -187,7 +192,7 @@ function load(){
         + '<td>' + esc(r.mode || '—') + '</td>'
         + '<td class="num">' + (tgt == null ? '<span class="muted">—</span>' : tgt) + '</td>'
         + '<td class="num"><b>' + (r.gaadi || 0) + '</b></td>'
-        + '<td class="num">' + kamiCell + '</td>'
+        + '<td class="num" title="' + (tgt == null ? '' : 'Member ke sab mode milakar: ' + (doneByMember[r.member_phone]||0)) + '">' + kamiCell + '</td>'
         + '<td>' + hhmm(r.pehla_capture) + '</td>'
         + '<td>' + hhmm(r.aakhri_capture) + '</td>'
         + '<td>' + hhmm(r.aakhri_upload) + '</td>'
