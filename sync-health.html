@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sync Health · Prajapati</title>
+<style>
+  :root{
+    --navy:#0B1957; --teal:#26d0ce; --ink:#0f172a; --mute:#64748b;
+    --line:#e2e8f0; --bg:#f6f8fb;
+    --red:#dc2626; --redbg:#fee2e2; --amber:#d97706; --amberbg:#fef3c7;
+    --green:#16a34a; --greenbg:#dcfce7;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  header{background:var(--navy);color:#fff;padding:14px 18px;
+         display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  header h1{font-size:17px;margin:0;font-weight:700;letter-spacing:.2px}
+  header .sub{font-size:12px;opacity:.72}
+  header .spacer{flex:1}
+  input[type=date]{border:0;border-radius:8px;padding:7px 10px;font:inherit;font-size:14px}
+  .btn{background:var(--teal);color:var(--navy);border:0;border-radius:8px;
+       padding:8px 14px;font:inherit;font-weight:700;cursor:pointer}
+  .btn:active{transform:translateY(1px)}
+  .wrap{padding:16px 18px 40px;max-width:1500px;margin:0 auto}
+
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin-bottom:18px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .card .lbl{font-size:11px;letter-spacing:.7px;text-transform:uppercase;color:var(--mute);font-weight:700}
+  .card .val{font-size:27px;font-weight:800;margin-top:4px;line-height:1.1}
+  .card .note{font-size:12px;color:var(--mute);margin-top:3px}
+  .card.bad .val{color:var(--red)} .card.warn .val{color:var(--amber)} .card.ok .val{color:var(--green)}
+
+  .panel{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .panel h2{margin:0;padding:13px 16px;font-size:14px;border-bottom:1px solid var(--line);
+            background:#fbfcfe;font-weight:700}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:9px 12px;text-align:left;border-bottom:1px solid #f1f5f9;white-space:nowrap}
+  th{font-size:11px;letter-spacing:.5px;text-transform:uppercase;color:var(--mute);
+     font-weight:700;background:#fbfcfe;position:sticky;top:0}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  tr:hover td{background:#fafcff}
+  .who{font-weight:700}
+  .chip{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}
+  .chip.red{background:var(--redbg);color:#991b1b}
+  .chip.amber{background:var(--amberbg);color:#92400e}
+  .chip.green{background:var(--greenbg);color:#166534}
+  .chip.grey{background:#f1f5f9;color:#475569}
+  .flags{display:flex;gap:4px;flex-wrap:wrap}
+  .muted{color:var(--mute)}
+  .scroll{overflow:auto;max-height:70vh}
+  .empty{padding:28px;text-align:center;color:var(--mute)}
+  .legend{font-size:12px;color:var(--mute);margin-top:12px;line-height:1.8}
+  .legend b{color:var(--ink)}
+  @media(max-width:700px){ th,td{padding:8px} .hide-sm{display:none} }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Sync Health</h1>
+    <div class="sub">Kiska capture kab ruka · kiska upload peechhe hai</div>
+  </div>
+  <div class="spacer"></div>
+  <input type="date" id="day">
+  <button class="btn" id="reload">Refresh</button>
+  <div class="sub" id="stamp"></div>
+</header>
+
+<div class="wrap">
+  <div class="cards" id="cards"></div>
+
+  <div class="panel">
+    <h2>Member-wise</h2>
+    <div class="scroll"><table>
+      <thead><tr>
+        <th>Member</th><th>Mode</th>
+        <th class="num">Target</th><th class="num">Hua</th><th class="num">Kami</th>
+        <th>Pehla</th><th>Aakhri capture</th><th>Aakhri upload</th>
+        <th class="num">Lag avg</th><th class="num hide-sm">Lag max</th>
+        <th class="num hide-sm">Adhoori</th>
+        <th>Haal</th>
+      </tr></thead>
+      <tbody id="rows"><tr><td colspan="12" class="empty">Load ho raha hai…</td></tr></tbody>
+    </table></div>
+  </div>
+
+  <div class="legend">
+    <b>Lag</b> = photo khinchne aur server par pahunchne ke beech ka waqt. App band ho to upload rukta hai, isliye lag badhta hai.<br>
+    <b>Adhoori</b> = aisi gaadi jiske poore photo nahi aaye (hood me 3 chahiye, back panel me 1).<br>
+    <b>Kami</b> = us din ka assigned target minus jitni gaadi server par aayi.
+  </div>
+</div>
+
+<script>
+var CONFIG = {
+  supabaseUrl: 'https://fpbktcgtspqsqpaytslv.supabase.co',
+  supabaseKey: 'sb_publishable_JhObe56x_zETygpy6y8-DQ_qpQXIz_j'
+};
+
+function api(path){
+  return fetch(CONFIG.supabaseUrl + '/rest/v1' + path, {
+    headers: { apikey: CONFIG.supabaseKey, Authorization: 'Bearer ' + CONFIG.supabaseKey }
+  }).then(function(r){
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  });
+}
+
+function hhmm(iso){
+  if (!iso) return '—';
+  var d = new Date(iso);
+  return d.toLocaleTimeString('en-IN', { hour:'2-digit', minute:'2-digit', hour12:false, timeZone:'Asia/Kolkata' });
+}
+function esc(s){ return String(s==null?'':s).replace(/[&<>]/g, function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]; }); }
+
+function lagChip(min){
+  if (min === null || min === undefined) return '<span class="chip grey">—</span>';
+  var cls = min >= 60 ? 'red' : (min >= 15 ? 'amber' : 'green');
+  return '<span class="chip ' + cls + '">' + min + 'm</span>';
+}
+
+function load(){
+  var day = document.getElementById('day').value;
+  document.getElementById('rows').innerHTML =
+    '<tr><td colspan="12" class="empty">Load ho raha hai…</td></tr>';
+
+  Promise.all([
+    api('/prajapati_sync_health?din=eq.' + day + '&select=*'),
+    api('/trial_daily_assignments?assignment_date=eq.' + day +
+        '&select=member_phone,quantity,area,campaign_key'),
+    api('/trial_team_members?select=phone,name')
+  ]).then(function(res){
+    var health = res[0] || [], assigns = res[1] || [], members = res[2] || [];
+
+    // phone -> naam, aur phone -> us din ka kul target
+    var nameOf = {}, targetOf = {};
+    members.forEach(function(m){ nameOf[m.phone] = m.name; });
+    assigns.forEach(function(a){
+      targetOf[a.member_phone] = (targetOf[a.member_phone] || 0) + (a.quantity || 0);
+    });
+
+    // Member+mode ki har row; target member par hai, mode par nahi —
+    // isliye target sirf us member ki pehli row par dikhate hain.
+    health.sort(function(a,b){
+      var ka = (a.capture_jaldi_ruka?2:0) + (a.lag_zyada?1:0);
+      var kb = (b.capture_jaldi_ruka?2:0) + (b.lag_zyada?1:0);
+      if (kb !== ka) return kb - ka;
+      return (b.avg_lag_min||0) - (a.avg_lag_min||0);
+    });
+
+    var seenTarget = {};
+    var totDone = 0, totTarget = 0, laggers = 0, stopped = 0, adhoori = 0;
+
+    var html = health.map(function(r){
+      totDone += r.gaadi || 0;
+      if (r.lag_zyada) laggers++;
+      if (r.capture_jaldi_ruka) stopped++;
+      adhoori += r.adhoori_gaadi || 0;
+
+      var tgt = null, kami = null;
+      if (!seenTarget[r.member_phone]) {
+        seenTarget[r.member_phone] = true;
+        if (targetOf[r.member_phone] != null) {
+          tgt = targetOf[r.member_phone];
+          totTarget += tgt;
+        }
+      }
+      if (tgt != null) kami = tgt - (r.gaadi || 0);
+
+      var flags = [];
+      if (r.capture_jaldi_ruka) flags.push('<span class="chip red">capture ruka</span>');
+      if (r.lag_zyada)          flags.push('<span class="chip amber">upload slow</span>');
+      if (r.adhoora_set)        flags.push('<span class="chip amber">adhoora set</span>');
+      if (r.bina_upload)        flags.push('<span class="chip red">' + r.bina_upload + ' bina upload</span>');
+      if (!flags.length)        flags.push('<span class="chip green">theek</span>');
+
+      var kamiCell = kami === null ? '<span class="muted">—</span>'
+        : (kami > 0 ? '<b style="color:var(--red)">' + kami + '</b>'
+                    : '<span style="color:var(--green)">' + kami + '</span>');
+
+      return '<tr>'
+        + '<td class="who">' + esc(nameOf[r.member_phone] || r.member_name || '—') + '</td>'
+        + '<td>' + esc(r.mode || '—') + '</td>'
+        + '<td class="num">' + (tgt == null ? '<span class="muted">—</span>' : tgt) + '</td>'
+        + '<td class="num"><b>' + (r.gaadi || 0) + '</b></td>'
+        + '<td class="num">' + kamiCell + '</td>'
+        + '<td>' + hhmm(r.pehla_capture) + '</td>'
+        + '<td>' + hhmm(r.aakhri_capture) + '</td>'
+        + '<td>' + hhmm(r.aakhri_upload) + '</td>'
+        + '<td class="num">' + lagChip(r.avg_lag_min) + '</td>'
+        + '<td class="num hide-sm">' + (r.max_lag_min == null ? '—' : r.max_lag_min + 'm') + '</td>'
+        + '<td class="num hide-sm">' + (r.adhoori_gaadi || 0) + '</td>'
+        + '<td><div class="flags">' + flags.join('') + '</div></td>'
+        + '</tr>';
+    }).join('');
+
+    document.getElementById('rows').innerHTML = html ||
+      '<tr><td colspan="12" class="empty">Is din ka koi data nahi</td></tr>';
+
+    var kami = totTarget - totDone;
+    document.getElementById('cards').innerHTML = [
+      card('Target', totTarget || '—', 'assigned gaadiyan', ''),
+      card('Server par aayi', totDone, 'alag gaadiyan', ''),
+      card('Kami', totTarget ? kami : '—', 'target se peechhe', kami > 0 ? 'bad' : 'ok'),
+      card('Capture jaldi ruka', stopped, 'member', stopped ? 'bad' : 'ok'),
+      card('Upload slow', laggers, '15 min se zyada lag', laggers ? 'warn' : 'ok'),
+      card('Adhoori gaadi', adhoori, 'poore photo nahi', adhoori ? 'warn' : 'ok')
+    ].join('');
+
+    document.getElementById('stamp').textContent =
+      'Updated ' + new Date().toLocaleTimeString('en-IN',
+        { hour:'2-digit', minute:'2-digit', hour12:false, timeZone:'Asia/Kolkata' });
+  }).catch(function(err){
+    document.getElementById('rows').innerHTML =
+      '<tr><td colspan="12" class="empty">Load nahi hua — ' + esc(err.message) + '</td></tr>';
+  });
+}
+
+function card(lbl, val, note, cls){
+  return '<div class="card ' + (cls || '') + '">'
+       + '<div class="lbl">' + lbl + '</div>'
+       + '<div class="val">' + val + '</div>'
+       + '<div class="note">' + note + '</div></div>';
+}
+
+// Aaj se shuru; har minute apne aap refresh
+(function init(){
+  // Aaj ki IST date (browser kisi bhi timezone me ho)
+  var ist = new Date().toLocaleDateString('en-CA', { timeZone:'Asia/Kolkata' });  // YYYY-MM-DD
+  document.getElementById('day').value = ist;
+  document.getElementById('reload').onclick = load;
+  document.getElementById('day').onchange = load;
+  setInterval(function(){ if (!document.hidden) load(); }, 60000);
+  load();
+})();
+</script>
+</body>
+</html>
