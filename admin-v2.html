@@ -11337,11 +11337,14 @@ function loadPhotos() {
     refreshSelectionUI();
     setupRealtimeSubscription();
     
-    // Show Load More button if there are more photos on server
-    if (p4state.totalPhotos > p4state.photos.length) {
+    // Ginti ab ANUMAN hai (count=estimated), isliye uspar bharosa karke
+    // button chhupana galat hoga — anuman kam aaya to photos reh jatin.
+    // Asli niyam: page poora bhar kar aaya = aur bhi ho sakti hain.
+    var pageBhara = p4state.photos.length >= p4state.photosLimit;
+    if (pageBhara || p4state.totalPhotos > p4state.photos.length) {
       $('photosLoadMore').style.display = 'block';
       $('photosShown').textContent = p4state.photos.length;
-      $('photosTotal').textContent = p4state.totalPhotos;
+      $('photosTotal').textContent = '~' + Math.max(p4state.totalPhotos, p4state.photos.length);
     } else {
       $('photosLoadMore').style.display = 'none';
     }
@@ -11372,13 +11375,15 @@ function loadMorePhotos() {
     // Re-apply local search filter if any
     filterPhotosLocal();
     
-    if (p4state.totalPhotos > p4state.photos.length) {
-      $('photosShown').textContent = p4state.photos.length;
-      $('photosTotal').textContent = p4state.totalPhotos;
-      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="ti ti-arrow-down"></i> Load more (showing <span id="photosShown">' + p4state.photos.length + '</span> of <span id="photosTotal">' + p4state.totalPhotos + '</span>)'; }
+    // Jab tak server poora page bhej raha hai, aur maango. Khali/adhoora
+    // page aaya = sach me khatam. (Anuman par bharosa nahi.)
+    var aurBaaki = (more || []).length >= p4state.photosLimit;
+    if (aurBaaki) {
+      var kul = '~' + Math.max(p4state.totalPhotos, p4state.photos.length);
+      if (btn) { btn.disabled = false; btn.innerHTML = '<i class="ti ti-arrow-down"></i> Load more (showing <span id="photosShown">' + p4state.photos.length + '</span> of <span id="photosTotal">' + kul + '</span>)'; }
     } else {
       $('photosLoadMore').style.display = 'none';
-      showToast('All ' + p4state.totalPhotos + ' photos loaded', 'success');
+      showToast('Saari ' + p4state.photos.length + ' photos load ho gayin', 'success');
     }
   }).catch(function(err) {
     console.error(err);
