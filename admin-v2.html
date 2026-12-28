@@ -5643,7 +5643,7 @@ function loadActionCenter() {
   // Pending photos older than 48h
   var ago48 = new Date(Date.now() - 48*60*60*1000).toISOString();
   fetch(CONFIG.supabaseUrl + '/rest/v1/trial_photos?select=id&is_verified=is.null&deleted_at=is.null&or=(rejected.is.null,rejected.eq.false)&captured_at=lt.' + ago48, {
-    headers: { apikey: CONFIG.supabaseKey, Authorization: 'Bearer ' + CONFIG.supabaseKey, Prefer: 'count=exact' }
+    headers: { apikey: CONFIG.supabaseKey, Authorization: 'Bearer ' + CONFIG.supabaseKey, Prefer: 'count=estimated' }
   }).then(function(r){
     var c = parseInt((r.headers.get('content-range')||'').split('/')[1]) || 0;
     if ($('acVerify48')) $('acVerify48').textContent = c;
@@ -6660,7 +6660,7 @@ function loadDashStats() {
 
   // ── Pending verification (always live, not range) ──
   fetch(CONFIG.supabaseUrl + '/rest/v1/trial_photos?select=id&is_verified=is.null&deleted_at=is.null&or=(rejected.is.null,rejected.eq.false)', {
-    headers: { apikey: CONFIG.supabaseKey, Authorization: 'Bearer ' + CONFIG.supabaseKey, Prefer: 'count=exact' }
+    headers: { apikey: CONFIG.supabaseKey, Authorization: 'Bearer ' + CONFIG.supabaseKey, Prefer: 'count=estimated' }
   }).then(function(r) {
     var count = parseInt((r.headers.get('content-range')||'').split('/')[1]) || 0;
     setStat('statPending', count);
@@ -11292,7 +11292,10 @@ function loadPhotos() {
   
   p4state.lastQuery = qs;  // save for Load More
   
-  // Direct fetch with Prefer: count=exact to read Content-Range header for true total
+  // count=estimated: 'exact' poore table par COUNT(*) chalata tha. 1.78 lakh
+  // rows par wo akela 20 second leta hai, aur Postgres ka 8-second timeout
+  // use maar deta hai (error 57014). 'estimated' chhoti ginti exact deta hai
+  // aur badi par planner ka anuman — turant.
   var dataUrl = CONFIG.supabaseUrl + qs + '&limit=' + p4state.photosLimit + '&offset=0';
   console.log('[Photos] Fetching:', dataUrl);
   
@@ -11300,7 +11303,7 @@ function loadPhotos() {
     headers: {
       apikey: CONFIG.supabaseKey,
       Authorization: 'Bearer ' + CONFIG.supabaseKey,
-      'Prefer': 'count=exact'
+      'Prefer': 'count=estimated'
     }
   }).then(function(r) {
     if (!r.ok) return r.text().then(function(t){ throw new Error('API ' + r.status + ': ' + t); });
@@ -11461,11 +11464,12 @@ function buildStatsFilterQS() {
   return f;
 }
 
-// HEAD-style exact count (no rows downloaded) via Content-Range header
+// Content-Range header se ginti (rows download kiye bina).
+// 'estimated' isliye — dekho upar loadPhotos ka note.
 function countExact(extraQs) {
   var url = CONFIG.supabaseUrl + '/rest/v1/trial_photos?select=id' + extraQs + '&limit=1';
   return fetch(url, {
-    headers: { apikey: CONFIG.supabaseKey, Authorization: 'Bearer ' + CONFIG.supabaseKey, Prefer: 'count=exact' }
+    headers: { apikey: CONFIG.supabaseKey, Authorization: 'Bearer ' + CONFIG.supabaseKey, Prefer: 'count=estimated' }
   }).then(function(r){
     var cr = r.headers.get('Content-Range') || r.headers.get('content-range') || '';
     return parseInt(cr.split('/').pop()) || 0;
